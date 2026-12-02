@@ -11,6 +11,7 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 .eyebrow { color: #d1f36a; font-size: 10px; font-weight: 700; letter-spacing: .22em; }
 .field-label { display: block; color: #c3c8bf; font-size: 12px; font-weight: 600; }
 .field { display: block; width: 100%; margin-top: 7px; border: 1px solid rgb(255 255 255 / 11%); border-radius: 10px; background: #10120f; padding: 11px 12px; color: #fff; outline: none; transition: border-color .2s ease; }
+.field.field-with-prefix { padding-left: 2.25rem; }
 .field:focus { border-color: #d1f36a; }
 .field::placeholder { color: #747a70; }
 .table-card { animation: rise-in .45s both; }
