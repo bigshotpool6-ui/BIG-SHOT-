@@ -1,0 +1,18 @@
+@import url("https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap");
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; font-family: "DM Sans", sans-serif; background: #10120f; font-synthesis: none; text-rendering: optimizeLegibility; }
+html { scroll-behavior: smooth; }
+body { margin: 0; min-width: 320px; }
+button, input, select { font: inherit; }
+input[type="date"], input[type="time"] { color-scheme: dark; }
+.eyebrow { color: #d1f36a; font-size: 10px; font-weight: 700; letter-spacing: .22em; }
+.field-label { display: block; color: #c3c8bf; font-size: 12px; font-weight: 600; }
+.field { display: block; width: 100%; margin-top: 7px; border: 1px solid rgb(255 255 255 / 11%); border-radius: 10px; background: #10120f; padding: 11px 12px; color: #fff; outline: none; transition: border-color .2s ease; }
+.field:focus { border-color: #d1f36a; }
+.field::placeholder { color: #747a70; }
+.table-card { animation: rise-in .45s both; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
