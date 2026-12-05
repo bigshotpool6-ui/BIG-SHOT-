@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUpRight, CircleCheck, CircleDot, Clock3, LoaderCircle, ShieldCheck } from "lucide-react";
 import { apiRequest } from "../lib/api.js";
-import { BOOKING_CONFLICT_MESSAGE, bookingOverlaps, timeToMinutes } from "../../../shared/booking.js";
+import { BOOKING_CONFLICT_MESSAGE, bookingOverlaps, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
 import BookingForm from "../components/BookingForm.jsx";
 import TopBar from "../components/TopBar.jsx";
 
@@ -12,6 +12,7 @@ function localDateString(date = new Date()) {
 
 export default function HomePage() {
   const [tables, setTables] = useState([]);
+  const [settings, setSettings] = useState(null);
   const [bookings, setBookings] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -20,16 +21,19 @@ export default function HomePage() {
   const [date, setDate] = useState(localDateString());
   const [time, setTime] = useState("10:00");
   const [duration, setDuration] = useState(1);
+  const [bookingType, setBookingType] = useState("Fixed");
 
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [tableResult, availability] = await Promise.all([
+      const [tableResult, availability, settingsResult] = await Promise.all([
         apiRequest("/api/tables"),
         apiRequest(`/api/availability?booking_date=${encodeURIComponent(date)}`),
+        apiRequest("/api/settings"),
       ]);
       setTables(tableResult.tables);
       setBookings(availability.bookings);
+      setSettings(settingsResult.settings);
     } catch (reason) {
       setError(reason.message);
     } finally {
@@ -46,30 +50,36 @@ export default function HomePage() {
   const availableCount = useMemo(() => tables.filter((table) =>
     table.status === "Available" &&
     !table.walk_in_occupied &&
-    timeToMinutes(time) + duration * 60 <= 24 * 60 &&
-    !bookingOverlaps(bookings, table.id, time, duration)
-  ).length, [tables, bookings, time, duration]);
+    (bookingType === "Open" || timeToMinutes(time) + duration * 60 <= 24 * 60) &&
+    !bookingOverlaps(bookings, table.id, time, bookingType === "Open" ? 1 : duration, bookingType)
+  ).length, [tables, bookings, time, duration, bookingType]);
 
   async function createBooking(booking) {
-    const [tableResult, availability] = await Promise.all([
+    const [tableResult, availability, settingsResult] = await Promise.all([
       apiRequest("/api/tables"),
       apiRequest(`/api/availability?booking_date=${encodeURIComponent(booking.booking_date)}`),
+      apiRequest("/api/settings"),
     ]);
+    setSettings(settingsResult.settings);
     const currentTable = tableResult.tables.find((candidate) => candidate.id === booking.table_id);
     if (!currentTable || currentTable.status !== "Available" || currentTable.walk_in_occupied) {
       throw new Error("This table is currently unavailable.");
     }
-    if (bookingOverlaps(availability.bookings, booking.table_id, booking.start_time, booking.duration_hours)) {
+    if (bookingOverlaps(availability.bookings, booking.table_id, booking.start_time, booking.duration_hours, booking.booking_type)) {
       throw new Error(BOOKING_CONFLICT_MESSAGE);
     }
-    const currentTotal = Number((Number(currentTable.hourly_rate) * booking.duration_hours).toFixed(2));
+    const rate = booking.currency === "USD" ? settingsResult.settings.hourly_rate_usd : settingsResult.settings.hourly_rate_slsh;
+    if (rate === null) throw new Error("SLSH pricing has not been configured by the hall.");
+    const currentTotal = Number((Number(rate) * booking.duration_hours).toFixed(2));
     if (Number(booking.total_amount.toFixed(2)) !== currentTotal) {
-      throw new Error("The table price changed. Please review the updated total and try again.");
+      throw new Error("The price changed. Please review the updated total and try again.");
     }
     await apiRequest("/api/bookings", { method: "POST", body: JSON.stringify(booking) });
     setSelected(null);
     await refresh();
-    setNotice("Payment submitted! Your booking is pending owner confirmation.");
+    setNotice(booking.booking_type === "Open"
+      ? "Payment submitted! Your Open Table booking is pending owner confirmation."
+      : "Payment submitted! Your booking is pending owner confirmation.");
   }
 
   return (
@@ -94,10 +104,13 @@ export default function HomePage() {
             <h2 className="font-display text-4xl font-bold text-white sm:text-5xl">The tables are <span className="text-lime">set.</span></h2>
             <p className="mt-2 text-sm text-muted">Choose your time to see live availability.</p>
           </div>
-          <div className="grid grid-cols-3 gap-3 rounded-2xl border border-white/10 bg-panel p-3">
+          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-panel p-3 sm:grid-cols-4">
             <label className="field-label">Date<input type="date" value={date} min={new Date().toLocaleDateString("en-CA")} onChange={(event) => setDate(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
             <label className="field-label">Start<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
-            <label className="field-label">Hours<select value={duration} onChange={(event) => setDuration(Number(event.target.value))} className="field mt-1 min-w-0 px-2 py-2 text-xs">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>
+            <label className="field-label">Booking<select value={bookingType} onChange={(event) => setBookingType(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs"><option value="Fixed">Fixed time</option><option value="Open">Open Table</option></select></label>
+            {bookingType === "Fixed"
+              ? <label className="field-label">Hours<select value={duration} onChange={(event) => setDuration(Number(event.target.value))} className="field mt-1 min-w-0 px-2 py-2 text-xs">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>
+              : <p className="self-end pb-2 text-xs text-muted">1-hour deposit · no fixed end time</p>}
           </div>
         </div>
         <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-4">
@@ -110,8 +123,8 @@ export default function HomePage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {tables.map((table, index) => {
               const isAvailable = table.status === "Available" && !table.walk_in_occupied &&
-                timeToMinutes(time) + duration * 60 <= 24 * 60 &&
-                !bookingOverlaps(bookings, table.id, time, duration);
+                (bookingType === "Open" || timeToMinutes(time) + duration * 60 <= 24 * 60) &&
+                !bookingOverlaps(bookings, table.id, time, bookingType === "Open" ? 1 : duration, bookingType);
               const reason = table.walk_in_occupied ? "Occupied for walk-in" : table.status === "Maintenance" ? "Under maintenance" : "Booked for this time";
               return (
                 <article key={table.id} className={`table-card group relative overflow-hidden rounded-2xl border p-5 transition ${isAvailable ? "border-white/10 bg-panel hover:-translate-y-1 hover:border-lime/50" : "border-white/[.06] bg-panel/60"}`} style={{ animationDelay: `${index * 45}ms` }}>
@@ -121,7 +134,10 @@ export default function HomePage() {
                   </div>
                   <h3 className="font-display text-3xl font-bold text-white">{table.name}</h3>
                   <div className="mt-3 flex items-center justify-between">
-                    <p className="flex items-center gap-1.5 text-sm text-muted"><Clock3 size={14} /> ${Number(table.hourly_rate).toFixed(2)}<span className="text-xs">/ hr</span></p>
+                    <div className="text-sm text-muted">
+                      <p className="flex items-center gap-1.5"><Clock3 size={14} />{settings ? formatCurrency(settings.hourly_rate_usd, "USD") : "—"}<span className="text-xs">/ hr</span></p>
+                      {settings?.hourly_rate_slsh !== null && settings?.hourly_rate_slsh !== undefined && <p className="mt-1 text-xs">{formatCurrency(settings.hourly_rate_slsh, "SLSH")} / hr</p>}
+                    </div>
                     <button disabled={!isAvailable} onClick={() => setSelected(table)} className="grid h-9 w-9 place-items-center rounded-full bg-white/5 text-white transition group-hover:bg-lime group-hover:text-ink disabled:cursor-not-allowed disabled:opacity-30" aria-label={`Book ${table.name}`}><ArrowUpRight size={18} /></button>
                   </div>
                 </article>
@@ -136,7 +152,7 @@ export default function HomePage() {
         </div>
       </section>
       <footer className="border-t border-white/10 px-5 py-6 text-center text-xs text-muted sm:px-10">© {new Date().getFullYear()} BIG-SHOT Pool Hall. Rack ’em up.</footer>
-      {selected && <BookingForm table={selected} bookings={bookings} slot={{ date, time, duration }} onClose={() => setSelected(null)} onBooked={createBooking} />}
+      {selected && settings && <BookingForm table={selected} bookings={bookings} settings={settings} bookingType={bookingType} slot={{ date, time, duration }} onClose={() => setSelected(null)} onBooked={createBooking} />}
     </main>
   );
 }

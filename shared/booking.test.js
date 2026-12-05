@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bookingOverlaps, intervalsOverlap, timeToMinutes } from "./booking.js";
+import {
+  bookingOverlaps,
+  buildPaymentDialDetails,
+  DEFAULT_USSD_FORMATS,
+  formatCurrency,
+  getUssdFormat,
+  intervalsOverlap,
+  isValidUssdFormat,
+  timeToMinutes,
+} from "./booking.js";
 
 test("booking intervals overlap only when their time ranges intersect", () => {
   assert.equal(intervalsOverlap("10:00", 2, "11:30", 1), true);
@@ -22,4 +31,43 @@ test("availability considers only active bookings on the selected table", () => 
   assert.equal(bookingOverlaps(bookings, "one", "11:00", 1), true);
   assert.equal(bookingOverlaps(bookings, "one", "12:00", 1), false);
   assert.equal(bookingOverlaps(bookings, "two", "11:00", 1), false);
+});
+
+test("open bookings block later times and active sessions block every slot", () => {
+  const bookings = [
+    { table_id: "one", start_time: "10:00:00", duration_hours: 1, booking_type: "Open", status: "Confirmed" },
+  ];
+  assert.equal(bookingOverlaps(bookings, "one", "11:00", 1), true);
+  assert.equal(bookingOverlaps(bookings, "one", "09:00", 1), false);
+  assert.equal(bookingOverlaps([{ ...bookings[0], session_status: "Active" }], "one", "09:00", 1), true);
+  assert.equal(bookingOverlaps([{ ...bookings[0], session_status: "Ended" }], "one", "12:00", 1), false);
+  assert.equal(bookingOverlaps([{ table_id: "one", start_time: "11:00", duration_hours: 1, status: "Confirmed" }], "one", "10:00", 1, "Open"), true);
+});
+
+test("currency formatting distinguishes USD from Somaliland shillings", () => {
+  assert.equal(formatCurrency(12.5, "USD"), "$12.50");
+  assert.equal(formatCurrency(12500, "SLSH"), "SLSH 12,500.00");
+});
+
+test("currency and provider have independent safe USSD formats with standard fallbacks", () => {
+  assert.equal(isValidUssdFormat("*880*{merchant}*{amount}#"), true);
+  assert.equal(isValidUssdFormat("javascript:alert({merchant})"), false);
+  assert.equal(isValidUssdFormat("*880*{merchant}#"), false);
+  assert.equal(getUssdFormat({}, "Zaad", "USD"), DEFAULT_USSD_FORMATS.zaad_ussd_format_usd);
+  assert.equal(getUssdFormat({}, "Zaad", "SLSH"), DEFAULT_USSD_FORMATS.zaad_ussd_format_slsh);
+  assert.equal(getUssdFormat({}, "eDahab", "USD"), DEFAULT_USSD_FORMATS.edahab_ussd_format_usd);
+  assert.equal(getUssdFormat({}, "eDahab", "SLSH"), DEFAULT_USSD_FORMATS.edahab_ussd_format_slsh);
+  const details = buildPaymentDialDetails({
+    zaad_ussd_format_slsh: "*881*{amount}*{merchant}#",
+  }, {
+    provider: "Zaad",
+    currency: "SLSH",
+    merchant: "+252 61-1234567",
+    amount: 12500,
+  });
+  assert.deepEqual(details, {
+    dialCode: "*881*12500.00*252611234567#",
+    href: "tel:*881*12500.00*252611234567%23",
+  });
+  assert.equal(getUssdFormat({ edahab_ussd_format_usd: "invalid" }, "eDahab", "USD"), DEFAULT_USSD_FORMATS.edahab_ussd_format_usd);
 });

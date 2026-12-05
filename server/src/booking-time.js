@@ -6,7 +6,7 @@ export function isValidISODate(date) {
   return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date;
 }
 
-export function validateBookingWindow({ booking_date: date, start_time: startTime, duration_hours: duration }) {
+export function validateBookingWindow({ booking_date: date, start_time: startTime, duration_hours: duration, booking_type: bookingType }) {
   if (!isValidISODate(date)) {
     return "A valid booking date is required.";
   }
@@ -15,6 +15,7 @@ export function validateBookingWindow({ booking_date: date, start_time: startTim
   if (!Number.isInteger(duration) || duration < 1 || duration > 12) {
     return "Duration must be a whole number between 1 and 12 hours.";
   }
-  if (start + duration * 60 > 24 * 60) return "The booking must end by midnight.";
+  if (bookingType === "Open" && duration !== 1) return "Open Table bookings require a 1-hour deposit.";
+  if (bookingType !== "Open" && start + duration * 60 > 24 * 60) return "The booking must end by midnight.";
   return null;
 }

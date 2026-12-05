@@ -3,6 +3,7 @@ import { Check, CircleDollarSign, LoaderCircle, LogOut, RefreshCw, Shield, X } f
 import TopBar from "../components/TopBar.jsx";
 import { apiRequest } from "../lib/api.js";
 import { supabase } from "../lib/supabase.js";
+import { DEFAULT_USSD_FORMATS, formatCurrency } from "../../../shared/booking.js";
 
 function dateToday() {
   return new Date().toLocaleDateString("en-CA");
@@ -17,8 +18,16 @@ export default function AdminPage() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [bookings, setBookings] = useState([]);
   const [tables, setTables] = useState([]);
+  const [settings, setSettings] = useState(null);
+  const [settingsDraft, setSettingsDraft] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [clock, setClock] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!supabase) {
@@ -41,12 +50,27 @@ export default function AdminPage() {
     try {
       const params = new URLSearchParams({ date });
       if (statusFilter !== "All") params.set("status", statusFilter);
-      const [bookingResult, tableResult] = await Promise.all([
+      const [bookingResult, tableResult, settingsResult] = await Promise.all([
         apiRequest(`/api/admin/bookings?${params}`, { token: session.access_token }),
         apiRequest("/api/admin/tables", { token: session.access_token }),
+        apiRequest("/api/admin/settings", { token: session.access_token }),
       ]);
       setBookings(bookingResult.bookings);
       setTables(tableResult.tables);
+      setSettings(settingsResult.settings);
+      setSettingsDraft({
+        ...settingsResult.settings,
+        hourly_rate_usd: String(settingsResult.settings.hourly_rate_usd),
+        hourly_rate_slsh: settingsResult.settings.hourly_rate_slsh === null ? "" : String(settingsResult.settings.hourly_rate_slsh),
+        zaad_merchant_usd: settingsResult.settings.zaad_merchant_usd || "",
+        zaad_merchant_slsh: settingsResult.settings.zaad_merchant_slsh || "",
+        edahab_merchant_usd: settingsResult.settings.edahab_merchant_usd || "",
+        edahab_merchant_slsh: settingsResult.settings.edahab_merchant_slsh || "",
+        zaad_ussd_format_usd: settingsResult.settings.zaad_ussd_format_usd || DEFAULT_USSD_FORMATS.zaad_ussd_format_usd,
+        zaad_ussd_format_slsh: settingsResult.settings.zaad_ussd_format_slsh || DEFAULT_USSD_FORMATS.zaad_ussd_format_slsh,
+        edahab_ussd_format_usd: settingsResult.settings.edahab_ussd_format_usd || DEFAULT_USSD_FORMATS.edahab_ussd_format_usd,
+        edahab_ussd_format_slsh: settingsResult.settings.edahab_ussd_format_slsh || DEFAULT_USSD_FORMATS.edahab_ussd_format_slsh,
+      });
     } catch (reason) {
       setError(reason.message);
     }
@@ -96,10 +120,83 @@ export default function AdminPage() {
     }
   }
 
+  async function saveSettings(event) {
+    event.preventDefault();
+    if (!settingsDraft) return;
+    setBusy("settings");
+    setError("");
+    try {
+      const update = {
+        hourly_rate_usd: Number(settingsDraft.hourly_rate_usd),
+        hourly_rate_slsh: settingsDraft.hourly_rate_slsh === "" ? null : Number(settingsDraft.hourly_rate_slsh),
+        zaad_merchant_usd: settingsDraft.zaad_merchant_usd || null,
+        zaad_merchant_slsh: settingsDraft.zaad_merchant_slsh || null,
+        edahab_merchant_usd: settingsDraft.edahab_merchant_usd || null,
+        edahab_merchant_slsh: settingsDraft.edahab_merchant_slsh || null,
+        zaad_ussd_format_usd: settingsDraft.zaad_ussd_format_usd,
+        zaad_ussd_format_slsh: settingsDraft.zaad_ussd_format_slsh,
+        edahab_ussd_format_usd: settingsDraft.edahab_ussd_format_usd,
+        edahab_ussd_format_slsh: settingsDraft.edahab_ussd_format_slsh,
+      };
+      await apiRequest("/api/admin/settings", {
+        method: "PATCH",
+        token: session.access_token,
+        body: JSON.stringify(update),
+      });
+      await loadData();
+    } catch (reason) {
+      setError(reason.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function startSession(id) {
+    setBusy(id);
+    setError("");
+    try {
+      await apiRequest(`/api/admin/bookings/${id}/session/start`, { method: "POST", token: session.access_token });
+      await loadData();
+    } catch (reason) {
+      setError(reason.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function endSession(booking) {
+    const entered = window.prompt(
+      `Enter the final total in ${booking.currency}, including the 1-hour deposit already paid (${formatCurrency(booking.deposit_amount, booking.currency)}).`,
+      String(booking.deposit_amount),
+    );
+    if (entered === null) return;
+    const finalTotal = Number(entered);
+    if (!Number.isFinite(finalTotal) || finalTotal < 0 || finalTotal > 99999999) {
+      setError("Enter a valid non-negative final total.");
+      return;
+    }
+    setBusy(booking.id);
+    setError("");
+    try {
+      await apiRequest(`/api/admin/bookings/${booking.id}/session/end`, {
+        method: "POST",
+        token: session.access_token,
+        body: JSON.stringify({ final_total: finalTotal }),
+      });
+      await loadData();
+    } catch (reason) {
+      setError(reason.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function logout() {
     await supabase.auth.signOut();
     setBookings([]);
     setTables([]);
+    setSettings(null);
+    setSettingsDraft(null);
   }
 
   if (checking) return <main className="min-h-screen bg-ink"><TopBar admin /><div className="flex justify-center py-32"><LoaderCircle className="animate-spin text-lime" /></div></main>;
@@ -122,31 +219,75 @@ export default function AdminPage() {
   );
 
   const pendingCount = bookings.filter((booking) => booking.status === "Pending").length;
+  const activeSessions = bookings.filter((booking) => booking.booking_type === "Open" && booking.session_status === "Active");
+  function elapsed(startedAt) {
+    const elapsedMinutes = Math.max(0, Math.floor((clock - new Date(startedAt).getTime()) / 60000));
+    const hours = Math.floor(elapsedMinutes / 60);
+    const minutes = elapsedMinutes % 60;
+    return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+  }
   return (
     <main className="min-h-screen bg-ink">
       <TopBar admin />
       <section className="mx-auto max-w-7xl px-5 py-10 sm:px-10">
         <div className="mb-9 flex flex-wrap items-end justify-between gap-5">
-          <div><p className="eyebrow mb-2">HALL CONTROL</p><h1 className="font-display text-5xl font-bold text-white">Dashboard<span className="text-lime">.</span></h1><p className="mt-2 text-sm text-muted">Manage reservations, walk-ins, and table pricing.</p></div>
+          <div><p className="eyebrow mb-2">HALL CONTROL</p><h1 className="font-display text-5xl font-bold text-white">Dashboard<span className="text-lime">.</span></h1><p className="mt-2 text-sm text-muted">Manage reservations, open sessions, payments, and hall-wide pricing.</p></div>
           <button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-muted hover:border-white/30 hover:text-white"><LogOut size={15} /> Sign out</button>
         </div>
         {error && <p role="alert" className="mb-5 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</p>}
         <div className="mb-10 grid gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">TOTAL TABLES</p><p className="mt-2 font-display text-4xl font-bold text-white">{tables.length}<span className="ml-2 text-sm font-normal text-muted">in hall</span></p></div>
           <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">PENDING PAYMENTS</p><p className="mt-2 font-display text-4xl font-bold text-lime">{pendingCount}<span className="ml-2 text-sm font-normal text-muted">to review</span></p></div>
-          <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">BOOKINGS THIS DAY</p><p className="mt-2 font-display text-4xl font-bold text-white">{bookings.length}<span className="ml-2 text-sm font-normal text-muted">shown</span></p></div>
+          <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">ACTIVE OPEN TABLES</p><p className="mt-2 font-display text-4xl font-bold text-lime">{activeSessions.length}<span className="ml-2 text-sm font-normal text-muted">in play</span></p></div>
         </div>
         <section className="mb-10">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">YOUR FLOOR</p><h2 className="font-display text-3xl font-bold text-white">Tables & pricing</h2></div></div>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">HALL SETTINGS</p><h2 className="font-display text-3xl font-bold text-white">Pricing & payments</h2><p className="mt-1 text-sm text-muted">Rates and merchant numbers apply to every table.</p></div></div>
+          {settingsDraft && <form onSubmit={saveSettings} className="mb-8 rounded-2xl border border-white/10 bg-panel p-5">
+            <div className="grid gap-5 md:grid-cols-2">
+              <div className="space-y-4">
+                <h3 className="font-semibold text-white">Hourly rates</h3>
+                <label className="field-label">USD ($) per hour
+                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input required type="number" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_usd} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_usd: event.target.value }))} className="field field-with-prefix" /></span>
+                </label>
+                <label className="field-label">Somaliland Shilling (SLSH) per hour
+                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input type="number" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_slsh} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_slsh: event.target.value }))} className="field field-with-prefix" placeholder="Leave blank to disable SLSH" /></span>
+                </label>
+              </div>
+              <div className="space-y-4">
+                <h3 className="font-semibold text-white">Payment merchant numbers</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[
+                    ["zaad_merchant_usd", "Zaad · USD"],
+                    ["zaad_merchant_slsh", "Zaad · SLSH"],
+                    ["edahab_merchant_usd", "eDahab · USD"],
+                    ["edahab_merchant_slsh", "eDahab · SLSH"],
+                  ].map(([field, label]) => <label key={field} className="field-label">{label}
+                    <input type="text" maxLength="100" value={settingsDraft[field]} onChange={(event) => setSettingsDraft((current) => ({ ...current, [field]: event.target.value }))} className="field mt-1" placeholder="Merchant number" />
+                  </label>)}
+                </div>
+              </div>
+            </div>
+            <div className="mt-6 border-t border-white/10 pt-5">
+              <h3 className="font-semibold text-white">USSD formats by provider and currency</h3>
+              <p className="mb-3 mt-1 text-xs text-muted">Defaults use the standard provider code. Customize each format if your USD and SLSH payment flows differ. Use exactly <code>{`{merchant}`}</code> and <code>{`{amount}`}</code>.</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[
+                  ["zaad_ussd_format_usd", "Zaad · USD", DEFAULT_USSD_FORMATS.zaad_ussd_format_usd],
+                  ["zaad_ussd_format_slsh", "Zaad · SLSH", DEFAULT_USSD_FORMATS.zaad_ussd_format_slsh],
+                  ["edahab_ussd_format_usd", "eDahab · USD", DEFAULT_USSD_FORMATS.edahab_ussd_format_usd],
+                  ["edahab_ussd_format_slsh", "eDahab · SLSH", DEFAULT_USSD_FORMATS.edahab_ussd_format_slsh],
+                ].map(([field, label, defaultFormat]) => <label key={field} className="field-label">{label}
+                  <input type="text" maxLength="160" value={settingsDraft[field]} onChange={(event) => setSettingsDraft((current) => ({ ...current, [field]: event.target.value }))} className="field mt-1 font-mono" placeholder={defaultFormat} />
+                </label>)}
+              </div>
+            </div>
+            <button disabled={busy === "settings"} className="mt-5 rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50">{busy === "settings" ? "Saving…" : "Save hall settings"}</button>
+          </form>}
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">YOUR FLOOR</p><h2 className="font-display text-3xl font-bold text-white">Tables</h2></div></div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {tables.map((table) => <article key={table.id} className="rounded-2xl border border-white/10 bg-panel p-4">
               <div className="mb-4 flex items-center justify-between"><h3 className="font-display text-2xl font-bold text-white">{table.name}</h3><span className={`h-2 w-2 rounded-full ${table.status === "Available" && !table.walk_in_occupied ? "bg-lime" : "bg-orange-300"}`} /></div>
-              <label className="field-label">Hourly rate
-                <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input key={`${table.id}-${table.hourly_rate}`} type="number" min="0.01" max="10000" step="0.01" defaultValue={Number(table.hourly_rate).toFixed(2)} onBlur={(event) => {
-                  const rate = Number(event.target.value);
-                  if (Number.isFinite(rate) && rate > 0 && rate !== Number(table.hourly_rate)) updateTable(table.id, { hourly_rate: rate });
-                }} className="field field-with-prefix" /></span>
-              </label>
+              {settings && <p className="text-sm text-muted">{formatCurrency(settings.hourly_rate_usd, "USD")} / hr{settings.hourly_rate_slsh !== null ? ` · ${formatCurrency(settings.hourly_rate_slsh, "SLSH")} / hr` : ""}</p>}
               <button disabled={busy === table.id} onClick={() => updateTable(table.id, { walk_in_occupied: !table.walk_in_occupied })} className="mt-3 w-full rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-muted transition hover:border-lime hover:text-lime disabled:opacity-40">
                 {table.walk_in_occupied ? "Mark available" : "Mark occupied for walk-in"}
               </button>
@@ -166,16 +307,22 @@ export default function AdminPage() {
             </div>
           </div>
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-panel">
-            {bookings.length ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="border-b border-white/10 bg-white/[.025] text-[10px] uppercase tracking-wider text-muted"><tr><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Table / time</th><th className="px-5 py-4">Payment</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Status</th><th className="px-5 py-4">Actions</th></tr></thead>
+            {bookings.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="border-b border-white/10 bg-white/[.025] text-[10px] uppercase tracking-wider text-muted"><tr><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Table / time</th><th className="px-5 py-4">Payment</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Status / session</th><th className="px-5 py-4">Actions</th></tr></thead>
               <tbody className="divide-y divide-white/[.06]">{bookings.map((booking) => <tr key={booking.id}>
                 <td className="px-5 py-4"><p className="font-semibold text-white">{booking.customer_name}</p><p className="mt-1 text-xs text-muted">{booking.customer_phone}</p></td>
-                <td className="px-5 py-4"><p className="font-semibold text-white">{booking.table_name}</p><p className="mt-1 text-xs text-muted">{booking.start_time.slice(0, 5)} · {booking.duration_hours}h</p></td>
-                <td className="px-5 py-4 text-muted">{booking.payment_method}</td><td className="px-5 py-4 font-semibold text-white">${Number(booking.total_amount).toFixed(2)}</td>
-                <td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span></td>
+                <td className="px-5 py-4"><p className="font-semibold text-white">{booking.table_name}</p><p className="mt-1 text-xs text-muted">{booking.start_time.slice(0, 5)} · {booking.booking_type === "Open" ? "Open Table" : `${booking.duration_hours}h`}</p></td>
+                <td className="px-5 py-4 text-muted">{booking.payment_method} · {booking.currency}</td><td className="px-5 py-4 font-semibold text-white">{formatCurrency(booking.total_amount, booking.currency)}{booking.booking_type === "Open" && <p className="mt-1 text-xs font-normal text-muted">1-hour deposit</p>}</td>
+                <td className="px-5 py-4">
+                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
+                  {booking.booking_type === "Open" && booking.session_status === "Active" && <p className="mt-2 text-xs font-bold text-lime">ACTIVE OPEN TABLE · {elapsed(booking.session_started_at)} · {formatCurrency(booking.deposit_amount, booking.currency)} DEPOSIT PAID</p>}
+                  {booking.booking_type === "Open" && booking.session_status === "Ended" && <p className="mt-2 text-xs text-muted">Ended · total {formatCurrency(booking.final_total, booking.currency)}</p>}
+                </td>
                 <td className="px-5 py-4"><div className="flex gap-2">
                   {booking.status === "Pending" && <button title="Confirm payment" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="grid h-8 w-8 place-items-center rounded-lg bg-lime/10 text-lime hover:bg-lime hover:text-ink disabled:opacity-40"><Check size={16} /></button>}
-                  {booking.status !== "Cancelled" && <button title="Cancel booking" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="grid h-8 w-8 place-items-center rounded-lg bg-red-400/10 text-red-300 hover:bg-red-400 hover:text-white disabled:opacity-40"><X size={16} /></button>}
+                  {booking.booking_type === "Open" && booking.status === "Confirmed" && !booking.session_status && <button title="Start Open Table session" disabled={busy === booking.id} onClick={() => startSession(booking.id)} className="rounded-lg bg-lime/10 px-3 py-2 text-xs font-bold text-lime hover:bg-lime hover:text-ink disabled:opacity-40">Start Session</button>}
+                  {booking.session_status === "Active" && <button title="End session and set final total" disabled={busy === booking.id} onClick={() => endSession(booking)} className="rounded-lg bg-lime px-3 py-2 text-xs font-bold text-ink hover:bg-white disabled:opacity-40">End Session & Set Final Total</button>}
+                  {booking.status !== "Cancelled" && booking.session_status !== "Active" && <button title="Cancel booking" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="grid h-8 w-8 place-items-center rounded-lg bg-red-400/10 text-red-300 hover:bg-red-400 hover:text-white disabled:opacity-40"><X size={16} /></button>}
                 </div></td>
               </tr>)}</tbody>
             </table></div> : <div className="px-5 py-14 text-center"><p className="font-semibold text-white">No bookings found</p><p className="mt-1 text-sm text-muted">Try another date or status filter.</p></div>}

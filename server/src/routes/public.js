@@ -13,7 +13,19 @@ const bookingSchema = z.object({
   start_time: z.string(),
   duration_hours: z.number().int(),
   total_amount: z.number().positive(),
+  booking_type: z.enum(["Fixed", "Open"]),
+  currency: z.enum(["USD", "SLSH"]),
   payment_method: z.enum(["Zaad", "eDahab"]),
+});
+
+router.get("/settings", async (_req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from("hall_settings")
+      .select("hourly_rate_usd, hourly_rate_slsh, zaad_merchant_usd, zaad_merchant_slsh, edahab_merchant_usd, edahab_merchant_slsh, zaad_ussd_format_usd, zaad_ussd_format_slsh, edahab_ussd_format_usd, edahab_ussd_format_slsh")
+      .eq("id", true).single();
+    if (error) throw error;
+    res.json({ settings: data });
+  } catch (error) { next(error); }
 });
 
 router.get("/tables", async (_req, res, next) => {
@@ -34,13 +46,21 @@ router.get("/availability", async (req, res, next) => {
     return res.status(400).json({ error: "A valid booking_date query parameter is required." });
   }
   try {
-    const { data, error } = await supabaseAdmin
-      .from("bookings")
-      .select("table_id, start_time, duration_hours, status")
-      .eq("booking_date", date.data)
-      .in("status", ["Pending", "Confirmed"]);
-    if (error) throw error;
-    res.set("Cache-Control", "no-store").json({ bookings: data });
+    const [datedBookings, activeSessions] = await Promise.all([
+      supabaseAdmin.from("bookings")
+        .select("id, table_id, start_time, duration_hours, booking_type, session_status, status")
+        .eq("booking_date", date.data)
+        .in("status", ["Pending", "Confirmed"]),
+      supabaseAdmin.from("bookings")
+        .select("id, table_id, start_time, duration_hours, booking_type, session_status, status")
+        .eq("booking_type", "Open")
+        .eq("session_status", "Active")
+        .eq("status", "Confirmed"),
+    ]);
+    if (datedBookings.error) throw datedBookings.error;
+    if (activeSessions.error) throw activeSessions.error;
+    const uniqueBookings = new Map([...datedBookings.data, ...activeSessions.data].map((booking) => [booking.id, booking]));
+    res.set("Cache-Control", "no-store").json({ bookings: [...uniqueBookings.values()] });
   } catch (error) { next(error); }
 });
 
@@ -52,8 +72,10 @@ router.post("/bookings", async (req, res, next) => {
   if (windowError) return res.status(400).json({ error: windowError });
   try {
     const [{ data: table, error: tableError }, { data: existing, error: bookingsError }] = await Promise.all([
-      supabaseAdmin.from("tables").select("id, hourly_rate, status, walk_in_occupied").eq("id", booking.table_id).single(),
-      supabaseAdmin.from("bookings").select("table_id, start_time, duration_hours, status").eq("booking_date", booking.booking_date).in("status", ["Pending", "Confirmed"]),
+      supabaseAdmin.from("tables").select("id, status, walk_in_occupied").eq("id", booking.table_id).single(),
+      supabaseAdmin.from("bookings")
+        .select("table_id, start_time, duration_hours, booking_type, session_status, status")
+        .eq("booking_date", booking.booking_date).in("status", ["Pending", "Confirmed"]),
     ]);
     if (tableError?.code === "PGRST116") return res.status(404).json({ error: "The selected table was not found." });
     if (tableError) throw tableError;
@@ -61,18 +83,30 @@ router.post("/bookings", async (req, res, next) => {
     if (table.status !== "Available" || table.walk_in_occupied) {
       return res.status(409).json({ error: "This table is currently unavailable." });
     }
-    const expectedTotal = Number((Number(table.hourly_rate) * booking.duration_hours).toFixed(2));
-    if (Number(booking.total_amount.toFixed(2)) !== expectedTotal) {
-      return res.status(400).json({ error: "The table price changed. Please review the updated total and try again." });
+    const [{ data: settings, error: settingsError }, { data: activeSessions, error: sessionsError }] = await Promise.all([
+      supabaseAdmin.from("hall_settings").select("hourly_rate_usd, hourly_rate_slsh").eq("id", true).single(),
+      supabaseAdmin.from("bookings").select("table_id, start_time, duration_hours, booking_type, session_status, status")
+        .eq("table_id", booking.table_id).eq("booking_type", "Open").eq("session_status", "Active").eq("status", "Confirmed"),
+    ]);
+    if (settingsError) throw settingsError;
+    if (sessionsError) throw sessionsError;
+    const hourlyRate = booking.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
+    if (hourlyRate === null) {
+      return res.status(400).json({ error: "SLSH pricing has not been configured by the hall." });
     }
-    if (bookingOverlaps(existing, booking.table_id, booking.start_time, booking.duration_hours)) {
+    const expectedTotal = Number((Number(hourlyRate) * booking.duration_hours).toFixed(2));
+    if (Number(booking.total_amount.toFixed(2)) !== expectedTotal) {
+      return res.status(400).json({ error: "The price changed. Please review the updated total and try again." });
+    }
+    if (bookingOverlaps([...existing, ...activeSessions], booking.table_id, booking.start_time, booking.duration_hours, booking.booking_type)) {
       return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     }
     const { data, error } = await supabaseAdmin.from("bookings").insert({
       ...booking,
       total_amount: expectedTotal,
+      deposit_amount: booking.booking_type === "Open" ? expectedTotal : null,
       status: "Pending",
-    }).select("id, status, total_amount").single();
+    }).select("id, status, total_amount, currency, booking_type, deposit_amount").single();
     if (error?.code === "23P01") return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     if (error?.code === "22023") return res.status(409).json({ error: "The table availability or price changed. Please refresh and try again." });
     if (error) throw error;

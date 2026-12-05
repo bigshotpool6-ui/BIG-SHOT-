@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireOwner } from "../middleware/owner.js";
 import { supabaseAdmin } from "../supabase.js";
 import { isValidISODate } from "../booking-time.js";
+import { DEFAULT_USSD_FORMATS, isValidUssdFormat } from "../../../shared/booking.js";
 
 const router = Router();
 router.use(requireOwner);
@@ -16,10 +17,53 @@ router.get("/tables", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.get("/settings", async (_req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from("hall_settings")
+      .select("hourly_rate_usd, hourly_rate_slsh, zaad_merchant_usd, zaad_merchant_slsh, edahab_merchant_usd, edahab_merchant_slsh, zaad_ussd_format_usd, zaad_ussd_format_slsh, edahab_ussd_format_usd, edahab_ussd_format_slsh")
+      .eq("id", true).single();
+    if (error) throw error;
+    res.json({ settings: data });
+  } catch (error) { next(error); }
+});
+
+router.patch("/settings", async (req, res, next) => {
+  const settings = z.object({
+    hourly_rate_usd: z.number().positive().max(99999999).optional(),
+    hourly_rate_slsh: z.number().positive().max(99999999).nullable().optional(),
+    zaad_merchant_usd: z.string().trim().max(100).nullable().optional(),
+    zaad_merchant_slsh: z.string().trim().max(100).nullable().optional(),
+    edahab_merchant_usd: z.string().trim().max(100).nullable().optional(),
+    edahab_merchant_slsh: z.string().trim().max(100).nullable().optional(),
+    zaad_ussd_format_usd: z.string().trim().max(160).refine((value) => value === "" || isValidUssdFormat(value), "Use a USSD format with {merchant} and {amount} placeholders.").optional(),
+    zaad_ussd_format_slsh: z.string().trim().max(160).refine((value) => value === "" || isValidUssdFormat(value), "Use a USSD format with {merchant} and {amount} placeholders.").optional(),
+    edahab_ussd_format_usd: z.string().trim().max(160).refine((value) => value === "" || isValidUssdFormat(value), "Use a USSD format with {merchant} and {amount} placeholders.").optional(),
+    edahab_ussd_format_slsh: z.string().trim().max(160).refine((value) => value === "" || isValidUssdFormat(value), "Use a USSD format with {merchant} and {amount} placeholders.").optional(),
+  }).strict().refine((value) => Object.keys(value).length > 0, "Provide at least one setting to update.")
+    .transform((value) => Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        typeof item === "string" && item.length === 0
+          ? DEFAULT_USSD_FORMATS[key] || null
+          : item,
+      ]),
+    )).safeParse(req.body);
+  if (!settings.success) return res.status(400).json({ error: settings.error.issues[0]?.message || "Invalid hall settings." });
+  try {
+    const { data, error } = await supabaseAdmin.from("hall_settings").update({
+      ...settings.data,
+      updated_at: new Date().toISOString(),
+    }).eq("id", true)
+      .select("hourly_rate_usd, hourly_rate_slsh, zaad_merchant_usd, zaad_merchant_slsh, edahab_merchant_usd, edahab_merchant_slsh, zaad_ussd_format_usd, zaad_ussd_format_slsh, edahab_ussd_format_usd, edahab_ussd_format_slsh")
+      .single();
+    if (error) throw error;
+    res.json({ settings: data });
+  } catch (error) { next(error); }
+});
+
 router.patch("/tables/:id", async (req, res, next) => {
   const id = z.string().uuid().safeParse(req.params.id);
   const changes = z.object({
-    hourly_rate: z.number().positive().max(10000).optional(),
     walk_in_occupied: z.boolean().optional(),
     status: z.enum(["Available", "Maintenance"]).optional(),
   }).strict().refine((value) => Object.keys(value).length > 0, "Provide at least one table field to update.").safeParse(req.body);
@@ -43,13 +87,22 @@ router.get("/bookings", async (req, res, next) => {
   }
   try {
     let request = supabaseAdmin.from("bookings")
-      .select("id, table_id, customer_name, customer_phone, booking_date, start_time, duration_hours, total_amount, payment_method, status, tables(name)")
+      .select("id, table_id, customer_name, customer_phone, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, final_total, session_started_at, session_ended_at, session_status, payment_method, status, tables(name)")
       .eq("booking_date", query.data.date)
       .order("start_time");
     if (query.data.status) request = request.eq("status", query.data.status);
-    const { data, error } = await request;
-    if (error) throw error;
-    const bookings = data.map(({ tables, ...booking }) => ({ ...booking, table_name: tables?.name || "Unknown table" }));
+    const [datedBookings, activeSessions] = await Promise.all([
+      request,
+      supabaseAdmin.from("bookings")
+        .select("id, table_id, customer_name, customer_phone, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, final_total, session_started_at, session_ended_at, session_status, payment_method, status, tables(name)")
+        .eq("booking_type", "Open").eq("session_status", "Active").eq("status", "Confirmed")
+        .order("start_time"),
+    ]);
+    if (datedBookings.error) throw datedBookings.error;
+    if (activeSessions.error) throw activeSessions.error;
+    const uniqueBookings = new Map([...datedBookings.data, ...activeSessions.data].map((booking) => [booking.id, booking]));
+    const bookings = [...uniqueBookings.values()].map(({ tables, ...booking }) => ({ ...booking, table_name: tables?.name || "Unknown table" }))
+      .sort((left, right) => left.booking_date.localeCompare(right.booking_date) || left.start_time.localeCompare(right.start_time));
     res.json({ bookings });
   } catch (error) { next(error); }
 });
@@ -59,15 +112,50 @@ router.patch("/bookings/:id/status", async (req, res, next) => {
   const body = z.object({ status: z.enum(["Confirmed", "Cancelled"]) }).safeParse(req.body);
   if (!id.success || !body.success) return res.status(400).json({ error: "Invalid booking status update." });
   try {
-    const { data: current, error: fetchError } = await supabaseAdmin.from("bookings").select("id, status").eq("id", id.data).single();
+    const { data: current, error: fetchError } = await supabaseAdmin.from("bookings").select("id, status, session_status").eq("id", id.data).single();
     if (fetchError?.code === "PGRST116") return res.status(404).json({ error: "Booking not found." });
     if (fetchError) throw fetchError;
     if (current.status === "Cancelled") return res.status(409).json({ error: "A cancelled booking cannot be changed." });
+    if (body.data.status === "Cancelled" && current.session_status === "Active") {
+      return res.status(409).json({ error: "End the active Open Table session before changing its booking status." });
+    }
     if (body.data.status === "Confirmed" && current.status !== "Pending") {
       return res.status(409).json({ error: "Only pending bookings can be confirmed." });
     }
     const { data, error } = await supabaseAdmin.from("bookings").update({ status: body.data.status }).eq("id", id.data)
       .select("id, status").single();
+    if (error) throw error;
+    res.json({ booking: data });
+  } catch (error) { next(error); }
+});
+
+router.post("/bookings/:id/session/start", async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) return res.status(400).json({ error: "Invalid booking." });
+  try {
+    const { data, error } = await supabaseAdmin.from("bookings").update({
+      session_status: "Active",
+      session_started_at: new Date().toISOString(),
+    }).eq("id", id.data).eq("booking_type", "Open").eq("status", "Confirmed").is("session_status", null)
+      .select("id, session_status, session_started_at").single();
+    if (error?.code === "PGRST116") return res.status(409).json({ error: "Only a confirmed Open Table booking that has not started can begin a session." });
+    if (error) throw error;
+    res.json({ booking: data });
+  } catch (error) { next(error); }
+});
+
+router.post("/bookings/:id/session/end", async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const body = z.object({ final_total: z.number().min(0).max(99999999) }).strict().safeParse(req.body);
+  if (!id.success || !body.success) return res.status(400).json({ error: body.error?.issues[0]?.message || "Enter a valid final total." });
+  try {
+    const { data, error } = await supabaseAdmin.from("bookings").update({
+      session_status: "Ended",
+      session_ended_at: new Date().toISOString(),
+      final_total: body.data.final_total,
+    }).eq("id", id.data).eq("booking_type", "Open").eq("status", "Confirmed").eq("session_status", "Active")
+      .select("id, session_status, session_started_at, session_ended_at, final_total, deposit_amount, currency").single();
+    if (error?.code === "PGRST116") return res.status(409).json({ error: "Only an active Open Table session can be ended." });
     if (error) throw error;
     res.json({ booking: data });
   } catch (error) { next(error); }
