@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, CircleDollarSign, LoaderCircle, LogOut, RefreshCw, Shield, X } from "lucide-react";
+import { Check, CircleDollarSign, LogOut, RefreshCw, Shield, X } from "lucide-react";
 import TopBar from "../components/TopBar.jsx";
 import { apiRequest } from "../lib/api.js";
 import { supabase } from "../lib/supabase.js";
@@ -18,6 +18,8 @@ export default function AdminPage() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [bookings, setBookings] = useState([]);
   const [tables, setTables] = useState([]);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [dataLoadFailed, setDataLoadFailed] = useState(false);
   const [settings, setSettings] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [error, setError] = useState("");
@@ -46,6 +48,8 @@ export default function AdminPage() {
 
   const loadData = useCallback(async () => {
     if (!session?.access_token) return;
+    setDataLoading(true);
+    setDataLoadFailed(false);
     setError("");
     try {
       const params = new URLSearchParams({ date });
@@ -72,7 +76,12 @@ export default function AdminPage() {
         edahab_ussd_format_slsh: settingsResult.settings.edahab_ussd_format_slsh || DEFAULT_USSD_FORMATS.edahab_ussd_format_slsh,
       });
     } catch (reason) {
-      setError(reason.message);
+      setError(reason instanceof TypeError || reason.message === "Failed to fetch"
+        ? "The owner dashboard service couldn't be reached."
+        : reason.message || "Dashboard data couldn't be loaded.");
+      setDataLoadFailed(true);
+    } finally {
+      setDataLoading(false);
     }
   }, [session, date, statusFilter]);
 
@@ -199,7 +208,21 @@ export default function AdminPage() {
     setSettingsDraft(null);
   }
 
-  if (checking) return <main className="min-h-screen bg-ink"><TopBar admin /><div className="flex justify-center py-32"><LoaderCircle className="animate-spin text-lime" /></div></main>;
+  if (checking) return (
+    <main className="min-h-screen bg-ink"><TopBar admin />
+      <div role="status" aria-label="Checking owner access" className="mx-auto max-w-md px-5 py-16">
+        <span className="sr-only">Checking owner access…</span>
+        <div aria-hidden="true" className="animate-pulse rounded-3xl border border-white/[.08] bg-panel p-7 sm:p-9">
+          <div className="h-12 w-12 rounded-2xl bg-white/[.06]" />
+          <div className="mt-7 h-3 w-24 rounded bg-white/[.06]" />
+          <div className="mt-4 h-10 w-48 rounded bg-white/[.06]" />
+          <div className="mt-3 h-4 w-full rounded bg-white/[.06]" />
+          <div className="mt-8 h-11 rounded-xl bg-white/[.06]" />
+          <div className="mt-4 h-11 rounded-xl bg-white/[.06]" />
+        </div>
+      </div>
+    </main>
+  );
   if (!session) return (
     <main className="min-h-screen bg-ink"><TopBar admin />
       <div className="mx-auto max-w-md px-5 py-16">
@@ -234,15 +257,21 @@ export default function AdminPage() {
           <div><p className="eyebrow mb-2">HALL CONTROL</p><h1 className="font-display text-5xl font-bold text-white">Dashboard<span className="text-lime">.</span></h1><p className="mt-2 text-sm text-muted">Manage reservations, open sessions, payments, and hall-wide pricing.</p></div>
           <button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-muted hover:border-white/30 hover:text-white"><LogOut size={15} /> Sign out</button>
         </div>
-        {error && <p role="alert" className="mb-5 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</p>}
-        <div className="mb-10 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">TOTAL TABLES</p><p className="mt-2 font-display text-4xl font-bold text-white">{tables.length}<span className="ml-2 text-sm font-normal text-muted">in hall</span></p></div>
-          <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">PENDING PAYMENTS</p><p className="mt-2 font-display text-4xl font-bold text-lime">{pendingCount}<span className="ml-2 text-sm font-normal text-muted">to review</span></p></div>
-          <div className="rounded-2xl border border-white/10 bg-panel p-5"><p className="text-xs font-bold tracking-wider text-muted">ACTIVE OPEN TABLES</p><p className="mt-2 font-display text-4xl font-bold text-lime">{activeSessions.length}<span className="ml-2 text-sm font-normal text-muted">in play</span></p></div>
+        {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-semibold text-red-200">{error}</p>
+            {dataLoadFailed && <p className="mt-1 text-sm leading-6 text-muted">Check your connection and confirm the hall API is configured and reachable.</p>}
+          </div>
+          {dataLoadFailed && <button type="button" onClick={loadData} disabled={dataLoading} className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-red-300/20 px-4 text-sm font-bold text-red-100 transition hover:border-red-200/50 hover:bg-red-300/10 disabled:opacity-50">{dataLoading ? "Retrying…" : "Retry dashboard"}</button>}
+        </div>}
+        <div className="mb-10 grid gap-4 sm:grid-cols-3">
+          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">TOTAL TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-white">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : tables.length}<span className="ml-2 text-sm font-normal text-muted">in hall</span></p></div>
+          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">PENDING PAYMENTS</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : pendingCount}<span className="ml-2 text-sm font-normal text-muted">to review</span></p></div>
+          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">ACTIVE OPEN TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : activeSessions.length}<span className="ml-2 text-sm font-normal text-muted">in play</span></p></div>
         </div>
         <section className="mb-10">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">HALL SETTINGS</p><h2 className="font-display text-3xl font-bold text-white">Pricing & payments</h2><p className="mt-1 text-sm text-muted">Rates and merchant numbers apply to every table.</p></div></div>
-          {settingsDraft && <form onSubmit={saveSettings} className="mb-8 rounded-2xl border border-white/10 bg-panel p-5">
+          {settingsDraft ? <form onSubmit={saveSettings} className="mb-8 rounded-2xl border border-white/[.08] bg-panel p-6 sm:p-8">
             <div className="grid gap-5 md:grid-cols-2">
               <div className="space-y-4">
                 <h3 className="font-semibold text-white">Hourly rates</h3>
@@ -282,19 +311,29 @@ export default function AdminPage() {
               </div>
             </div>
             <button disabled={busy === "settings"} className="mt-5 rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50">{busy === "settings" ? "Saving…" : "Save hall settings"}</button>
-          </form>}
+          </form> : dataLoading ? <div role="status" aria-label="Loading hall settings" className="mb-8 animate-pulse rounded-2xl border border-white/[.08] bg-panel p-6 sm:p-8">
+            <span className="sr-only">Loading hall settings…</span>
+            <div aria-hidden="true" className="grid gap-5 md:grid-cols-2">
+              <div className="space-y-4"><div className="h-5 w-32 rounded bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /></div>
+              <div className="space-y-4"><div className="h-5 w-48 rounded bg-white/[.06]" /><div className="grid grid-cols-2 gap-3"><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /></div></div>
+            </div>
+          </div> : dataLoadFailed ? <p className="mb-8 rounded-2xl border border-white/[.08] bg-panel p-6 text-sm text-muted">Hall settings could not be loaded. Use Refresh bookings to try again.</p> : null}
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">YOUR FLOOR</p><h2 className="font-display text-3xl font-bold text-white">Tables</h2></div></div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {tables.map((table) => <article key={table.id} className="rounded-2xl border border-white/10 bg-panel p-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            {dataLoading ? Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden="true" className="min-h-40 animate-pulse rounded-2xl border border-white/[.06] bg-panel p-6"><div className="h-7 w-24 rounded bg-white/[.06]" /><div className="mt-5 h-4 w-28 rounded bg-white/[.06]" /><div className="mt-5 h-9 rounded-lg bg-white/[.06]" /><div className="mt-2 h-9 rounded-lg bg-white/[.06]" /></div>) : dataLoadFailed ? <p className="text-sm text-muted">Table details could not be loaded.</p> : tables.length ? tables.map((table) => <article key={table.id} className="rounded-2xl border border-white/[.08] bg-panel p-5">
               <div className="mb-4 flex items-center justify-between"><h3 className="font-display text-2xl font-bold text-white">{table.name}</h3><span className={`h-2 w-2 rounded-full ${table.status === "Available" && !table.walk_in_occupied ? "bg-lime" : "bg-orange-300"}`} /></div>
-              {settings && <p className="text-sm text-muted">{formatCurrency(settings.hourly_rate_usd, "USD")} / hr{settings.hourly_rate_slsh !== null ? ` · ${formatCurrency(settings.hourly_rate_slsh, "SLSH")} / hr` : ""}</p>}
+              {settings && <p className="text-sm text-muted"><span className="tabular-nums">{formatCurrency(settings.hourly_rate_usd, "USD")}</span> / hr{settings.hourly_rate_slsh !== null ? <> · <span className="tabular-nums">{formatCurrency(settings.hourly_rate_slsh, "SLSH")}</span> / hr</> : ""}</p>}
               <button disabled={busy === table.id} onClick={() => updateTable(table.id, { walk_in_occupied: !table.walk_in_occupied })} className="mt-3 w-full rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-muted transition hover:border-lime hover:text-lime disabled:opacity-40">
                 {table.walk_in_occupied ? "Mark available" : "Mark occupied for walk-in"}
               </button>
               <button disabled={busy === table.id} onClick={() => updateTable(table.id, { status: table.status === "Maintenance" ? "Available" : "Maintenance" })} className="mt-2 w-full rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-muted transition hover:border-white/30 hover:text-white disabled:opacity-40">
                 {table.status === "Maintenance" ? "Return to service" : "Mark maintenance"}
               </button>
-            </article>)}
+            </article>) : <div className="rounded-2xl border border-white/[.08] bg-panel px-5 py-8 text-center sm:col-span-2 lg:col-span-3 xl:col-span-5">
+              <p className="font-semibold text-white">No tables are configured yet</p>
+              <p className="mt-2 text-sm text-muted">Add tables to your hall setup, then refresh to see them here.</p>
+              <button type="button" onClick={loadData} disabled={dataLoading} className="mt-4 inline-flex min-h-10 items-center justify-center rounded-xl border border-white/10 px-4 text-sm font-bold text-white transition hover:border-lime/40 hover:text-lime disabled:opacity-50">Refresh tables</button>
+            </div>}
           </div>
         </section>
         <section>
@@ -306,17 +345,17 @@ export default function AdminPage() {
               <button onClick={loadData} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-muted hover:text-lime" aria-label="Refresh bookings"><RefreshCw size={16} /></button>
             </div>
           </div>
-          <div className="overflow-hidden rounded-2xl border border-white/10 bg-panel">
-            {bookings.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
+          <div className="overflow-hidden rounded-2xl border border-white/[.08] bg-panel">
+            {dataLoading ? <div role="status" aria-label="Loading bookings" className="divide-y divide-white/[.06]"><span className="sr-only">Loading bookings…</span>{Array.from({ length: 4 }, (_, row) => <div key={row} aria-hidden="true" className="grid grid-cols-3 gap-5 px-5 py-5 sm:grid-cols-6">{Array.from({ length: 6 }, (_, cell) => <div key={cell} className="h-4 animate-pulse rounded bg-white/[.06]" />)}</div>)}</div> : dataLoadFailed ? <div className="px-5 py-14 text-center"><p className="font-semibold text-white">Bookings could not be loaded</p><p className="mt-1 text-sm text-muted">Use Refresh bookings to try again.</p></div> : bookings.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
               <thead className="border-b border-white/10 bg-white/[.025] text-[10px] uppercase tracking-wider text-muted"><tr><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Table / time</th><th className="px-5 py-4">Payment</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Status / session</th><th className="px-5 py-4">Actions</th></tr></thead>
               <tbody className="divide-y divide-white/[.06]">{bookings.map((booking) => <tr key={booking.id}>
                 <td className="px-5 py-4"><p className="font-semibold text-white">{booking.customer_name}</p><p className="mt-1 text-xs text-muted">{booking.customer_phone}</p></td>
-                <td className="px-5 py-4"><p className="font-semibold text-white">{booking.table_name}</p><p className="mt-1 text-xs text-muted">{booking.start_time.slice(0, 5)} · {booking.booking_type === "Open" ? "Open Table" : `${booking.duration_hours}h`}</p></td>
-                <td className="px-5 py-4 text-muted">{booking.payment_method} · {booking.currency}</td><td className="px-5 py-4 font-semibold text-white">{formatCurrency(booking.total_amount, booking.currency)}{booking.booking_type === "Open" && <p className="mt-1 text-xs font-normal text-muted">1-hour deposit</p>}</td>
+                <td className="px-5 py-4"><p className="font-semibold text-white">{booking.table_name}</p><p className="tabular-nums mt-1 text-xs text-muted">{booking.start_time.slice(0, 5)} · {booking.booking_type === "Open" ? "Open Table" : `${booking.duration_hours}h`}</p></td>
+                <td className="px-5 py-4 text-muted">{booking.payment_method} · {booking.currency}</td><td className="tabular-nums px-5 py-4 font-semibold text-white">{formatCurrency(booking.total_amount, booking.currency)}{booking.booking_type === "Open" && <p className="mt-1 text-xs font-normal text-muted">1-hour deposit</p>}</td>
                 <td className="px-5 py-4">
                   <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
-                  {booking.booking_type === "Open" && booking.session_status === "Active" && <p className="mt-2 text-xs font-bold text-lime">ACTIVE OPEN TABLE · {elapsed(booking.session_started_at)} · {formatCurrency(booking.deposit_amount, booking.currency)} DEPOSIT PAID</p>}
-                  {booking.booking_type === "Open" && booking.session_status === "Ended" && <p className="mt-2 text-xs text-muted">Ended · total {formatCurrency(booking.final_total, booking.currency)}</p>}
+                  {booking.booking_type === "Open" && booking.session_status === "Active" && <p className="tabular-nums mt-2 text-xs font-bold text-lime">ACTIVE OPEN TABLE · {elapsed(booking.session_started_at)} · {formatCurrency(booking.deposit_amount, booking.currency)} DEPOSIT PAID</p>}
+                  {booking.booking_type === "Open" && booking.session_status === "Ended" && <p className="mt-2 text-xs text-muted">Ended · total <span className="tabular-nums">{formatCurrency(booking.final_total, booking.currency)}</span></p>}
                 </td>
                 <td className="px-5 py-4"><div className="flex gap-2">
                   {booking.status === "Pending" && <button title="Confirm payment" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="grid h-8 w-8 place-items-center rounded-lg bg-lime/10 text-lime hover:bg-lime hover:text-ink disabled:opacity-40"><Check size={16} /></button>}
