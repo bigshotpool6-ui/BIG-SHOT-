@@ -22,9 +22,13 @@ export default function AdminPage() {
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
   const [settings, setSettings] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(null);
+  const [settingsSaved, setSettingsSaved] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [clock, setClock] = useState(Date.now());
+  const [settlingBooking, setSettlingBooking] = useState(null);
+  const [finalTotal, setFinalTotal] = useState("");
+  const [settlementError, setSettlementError] = useState("");
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 30000);
@@ -153,6 +157,7 @@ export default function AdminPage() {
         body: JSON.stringify(update),
       });
       await loadData();
+      setSettingsSaved(true);
     } catch (reason) {
       setError(reason.message);
     } finally {
@@ -173,28 +178,33 @@ export default function AdminPage() {
     }
   }
 
-  async function endSession(booking) {
-    const entered = window.prompt(
-      `Enter the final total in ${booking.currency}, including the 1-hour deposit already paid (${formatCurrency(booking.deposit_amount, booking.currency)}).`,
-      String(booking.deposit_amount),
-    );
-    if (entered === null) return;
-    const finalTotal = Number(entered);
-    if (!Number.isFinite(finalTotal) || finalTotal < 0 || finalTotal > 99999999) {
-      setError("Enter a valid non-negative final total.");
+  function openSettlement(booking) {
+    setSettlingBooking(booking);
+    setFinalTotal(String(booking.deposit_amount ?? booking.total_amount));
+    setSettlementError("");
+  }
+
+  async function endSession(event) {
+    event.preventDefault();
+    if (!settlingBooking) return;
+    const enteredTotal = Number(finalTotal);
+    if (!Number.isFinite(enteredTotal) || enteredTotal < 0 || enteredTotal > 99999999) {
+      setSettlementError("Enter a valid non-negative final total.");
       return;
     }
-    setBusy(booking.id);
-    setError("");
+    setBusy(settlingBooking.id);
+    setSettlementError("");
     try {
-      await apiRequest(`/api/admin/bookings/${booking.id}/session/end`, {
+      await apiRequest(`/api/admin/bookings/${settlingBooking.id}/session/end`, {
         method: "POST",
         token: session.access_token,
-        body: JSON.stringify({ final_total: finalTotal }),
+        body: JSON.stringify({ final_total: enteredTotal }),
       });
       await loadData();
+      setSettlingBooking(null);
+      setFinalTotal("");
     } catch (reason) {
-      setError(reason.message);
+      setSettlementError(reason.message);
     } finally {
       setBusy("");
     }
@@ -252,7 +262,7 @@ export default function AdminPage() {
   return (
     <main className="min-h-screen bg-ink">
       <TopBar admin />
-      <section className="mx-auto max-w-7xl px-5 py-10 sm:px-10">
+      <section className="mx-auto max-w-7xl min-w-0 px-4 py-8 sm:px-10 sm:py-10">
         <div className="mb-9 flex flex-wrap items-end justify-between gap-5">
           <div><p className="eyebrow mb-2">HALL CONTROL</p><h1 className="font-display text-5xl font-bold text-white">Dashboard<span className="text-lime">.</span></h1><p className="mt-2 text-sm text-muted">Manage reservations, open sessions, payments, and hall-wide pricing.</p></div>
           <button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-muted hover:border-white/30 hover:text-white"><LogOut size={15} /> Sign out</button>
@@ -271,20 +281,22 @@ export default function AdminPage() {
         </div>
         <section className="mb-10">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">HALL SETTINGS</p><h2 className="font-display text-3xl font-bold text-white">Pricing & payments</h2><p className="mt-1 text-sm text-muted">Rates and merchant numbers apply to every table.</p></div></div>
-          {settingsDraft ? <form onSubmit={saveSettings} className="mb-8 rounded-2xl border border-white/[.08] bg-panel p-6 sm:p-8">
+          {settingsDraft ? <form onSubmit={saveSettings} onChange={() => setSettingsSaved(false)} className="mb-8 min-w-0 rounded-2xl border border-white/[.08] bg-panel p-4 md:p-8">
             <div className="grid gap-5 md:grid-cols-2">
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-4 rounded-2xl border border-white/[.08] bg-ink/40 p-4 md:border-0 md:bg-transparent md:p-0">
                 <h3 className="font-semibold text-white">Hourly rates</h3>
                 <label className="field-label">USD ($) per hour
-                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input required type="number" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_usd} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_usd: event.target.value }))} className="field field-with-prefix" /></span>
+                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input required type="number" inputMode="decimal" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_usd} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_usd: event.target.value }))} className="field field-with-prefix min-h-12" /></span>
+                  <span className="mt-2 flex items-center justify-between gap-2 text-xs"><span className="text-muted">Hourly rate · Open Table deposit</span><strong className="shrink-0 tabular-nums text-white">{settingsDraft.hourly_rate_usd !== "" && Number.isFinite(Number(settingsDraft.hourly_rate_usd)) ? formatCurrency(Number(settingsDraft.hourly_rate_usd), "USD") : "—"}</strong></span>
                 </label>
                 <label className="field-label">Somaliland Shilling (SLSH) per hour
-                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input type="number" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_slsh} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_slsh: event.target.value }))} className="field field-with-prefix" placeholder="Leave blank to disable SLSH" /></span>
+                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input type="number" inputMode="numeric" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_slsh} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_slsh: event.target.value }))} className="field field-with-prefix min-h-12" placeholder="Leave blank to disable SLSH" /></span>
+                  <span className="mt-2 flex items-center justify-between gap-2 text-xs"><span className="text-muted">Hourly rate · Open Table deposit</span><strong className="shrink-0 tabular-nums text-white">{settingsDraft.hourly_rate_slsh !== "" && Number.isFinite(Number(settingsDraft.hourly_rate_slsh)) ? formatCurrency(Number(settingsDraft.hourly_rate_slsh), "SLSH") : "Disabled"}</strong></span>
                 </label>
               </div>
               <div className="space-y-4">
                 <h3 className="font-semibold text-white">Payment merchant numbers</h3>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 md:grid-cols-2">
                   {[
                     ["zaad_merchant_usd", "Zaad · USD"],
                     ["zaad_merchant_slsh", "Zaad · SLSH"],
@@ -299,7 +311,7 @@ export default function AdminPage() {
             <div className="mt-6 border-t border-white/10 pt-5">
               <h3 className="font-semibold text-white">USSD formats by provider and currency</h3>
               <p className="mb-3 mt-1 text-xs text-muted">Defaults use the standard provider code. Customize each format if your USD and SLSH payment flows differ. Use exactly <code>{`{merchant}`}</code> and <code>{`{amount}`}</code>.</p>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 md:grid-cols-2">
                 {[
                   ["zaad_ussd_format_usd", "Zaad · USD", DEFAULT_USSD_FORMATS.zaad_ussd_format_usd],
                   ["zaad_ussd_format_slsh", "Zaad · SLSH", DEFAULT_USSD_FORMATS.zaad_ussd_format_slsh],
@@ -310,7 +322,10 @@ export default function AdminPage() {
                 </label>)}
               </div>
             </div>
-            <button disabled={busy === "settings"} className="mt-5 rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50">{busy === "settings" ? "Saving…" : "Save hall settings"}</button>
+            <div className="sticky bottom-2 z-20 -mx-4 mt-5 border-t border-white/10 bg-panel/95 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/.2)] backdrop-blur md:static md:mx-0 md:border-0 md:bg-transparent md:p-0 md:pb-0 md:shadow-none md:backdrop-blur-none">
+              {settingsSaved && <p role="status" className="mb-2 rounded-lg bg-lime/10 px-3 py-2 text-sm font-semibold text-lime">Rates and payment settings saved.</p>}
+              <button disabled={busy === "settings"} className="min-h-12 w-full rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50 md:min-h-0 md:w-auto">{busy === "settings" ? "Saving…" : "Save Rates & Payment Settings"}</button>
+            </div>
           </form> : dataLoading ? <div role="status" aria-label="Loading hall settings" className="mb-8 animate-pulse rounded-2xl border border-white/[.08] bg-panel p-6 sm:p-8">
             <span className="sr-only">Loading hall settings…</span>
             <div aria-hidden="true" className="grid gap-5 md:grid-cols-2">
@@ -346,7 +361,38 @@ export default function AdminPage() {
             </div>
           </div>
           <div className="overflow-hidden rounded-2xl border border-white/[.08] bg-panel">
-            {dataLoading ? <div role="status" aria-label="Loading bookings" className="divide-y divide-white/[.06]"><span className="sr-only">Loading bookings…</span>{Array.from({ length: 4 }, (_, row) => <div key={row} aria-hidden="true" className="grid grid-cols-3 gap-5 px-5 py-5 sm:grid-cols-6">{Array.from({ length: 6 }, (_, cell) => <div key={cell} className="h-4 animate-pulse rounded bg-white/[.06]" />)}</div>)}</div> : dataLoadFailed ? <div className="px-5 py-14 text-center"><p className="font-semibold text-white">Bookings could not be loaded</p><p className="mt-1 text-sm text-muted">Use Refresh bookings to try again.</p></div> : bookings.length ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
+            {dataLoading ? <div role="status" aria-label="Loading bookings" className="divide-y divide-white/[.06]"><span className="sr-only">Loading bookings…</span>{Array.from({ length: 4 }, (_, row) => <div key={row} aria-hidden="true" className="grid grid-cols-3 gap-5 px-5 py-5 sm:grid-cols-6">{Array.from({ length: 6 }, (_, cell) => <div key={cell} className="h-4 animate-pulse rounded bg-white/[.06]" />)}</div>)}</div> : dataLoadFailed ? <div className="px-5 py-14 text-center"><p className="font-semibold text-white">Bookings could not be loaded</p><p className="mt-1 text-sm text-muted">Use Refresh bookings to try again.</p></div> : bookings.length ? <>
+              <div className="space-y-3 p-3 md:hidden">
+                {bookings.map((booking) => (
+                  <article key={booking.id} className="min-w-0 rounded-xl border border-white/[.08] bg-ink/40 p-4">
+                    <div className="flex min-w-0 items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="eyebrow mb-1 text-[9px]">{booking.booking_type === "Open" ? "OPEN TABLE" : "BOOKING"}</p>
+                        <h3 className="truncate font-semibold text-white">{booking.table_name}</h3>
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
+                    </div>
+                    <p className="mt-2 break-all text-sm text-muted">{booking.customer_name} · {booking.customer_phone}</p>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
+                      <span className="tabular-nums">{booking.booking_date} · {booking.start_time.slice(0, 5)}</span>
+                      <span>{booking.payment_method} · {booking.currency}</span>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/[.08] pt-3">
+                      <span className="text-xs text-muted">{booking.booking_type === "Open" ? "Deposit" : "Total paid"}</span>
+                      <strong className="tabular-nums text-white">{formatCurrency(booking.booking_type === "Open" ? booking.deposit_amount ?? booking.total_amount : booking.total_amount, booking.currency)}</strong>
+                    </div>
+                    {booking.session_status === "Active" && <p role="status" className="mt-2 text-xs font-bold text-lime">ACTIVE · {elapsed(booking.session_started_at)} elapsed</p>}
+                    {booking.session_status === "Ended" && <p className="mt-2 text-xs text-muted">Session ended · final total <span className="tabular-nums text-white">{formatCurrency(booking.final_total, booking.currency)}</span></p>}
+                    <div className="mt-3 flex gap-2">
+                      {booking.status === "Pending" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Confirm Payment</button>}
+                      {booking.booking_type === "Open" && booking.status === "Confirmed" && !booking.session_status && <button type="button" disabled={busy === booking.id} onClick={() => startSession(booking.id)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">{busy === booking.id ? "Starting…" : "Start Deposit Session"}</button>}
+                      {booking.session_status === "Active" && <button type="button" disabled={busy === booking.id} onClick={() => openSettlement(booking)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Settle / Close Session</button>}
+                      {booking.status !== "Cancelled" && booking.session_status !== "Active" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="min-h-12 rounded-xl border border-red-300/20 px-3 text-sm font-semibold text-red-200 disabled:opacity-40">Cancel</button>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[900px] text-left text-sm">
               <thead className="border-b border-white/10 bg-white/[.025] text-[10px] uppercase tracking-wider text-muted"><tr><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Table / time</th><th className="px-5 py-4">Payment</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Status / session</th><th className="px-5 py-4">Actions</th></tr></thead>
               <tbody className="divide-y divide-white/[.06]">{bookings.map((booking) => <tr key={booking.id}>
                 <td className="px-5 py-4"><p className="font-semibold text-white">{booking.customer_name}</p><p className="mt-1 text-xs text-muted">{booking.customer_phone}</p></td>
@@ -360,14 +406,38 @@ export default function AdminPage() {
                 <td className="px-5 py-4"><div className="flex gap-2">
                   {booking.status === "Pending" && <button title="Confirm payment" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="grid h-8 w-8 place-items-center rounded-lg bg-lime/10 text-lime hover:bg-lime hover:text-ink disabled:opacity-40"><Check size={16} /></button>}
                   {booking.booking_type === "Open" && booking.status === "Confirmed" && !booking.session_status && <button title="Start Open Table session" disabled={busy === booking.id} onClick={() => startSession(booking.id)} className="rounded-lg bg-lime/10 px-3 py-2 text-xs font-bold text-lime hover:bg-lime hover:text-ink disabled:opacity-40">Start Session</button>}
-                  {booking.session_status === "Active" && <button title="End session and set final total" disabled={busy === booking.id} onClick={() => endSession(booking)} className="rounded-lg bg-lime px-3 py-2 text-xs font-bold text-ink hover:bg-white disabled:opacity-40">End Session & Set Final Total</button>}
+                  {booking.session_status === "Active" && <button title="End session and set final total" disabled={busy === booking.id} onClick={() => openSettlement(booking)} className="rounded-lg bg-lime px-3 py-2 text-xs font-bold text-ink hover:bg-white disabled:opacity-40">End Session & Set Final Total</button>}
                   {booking.status !== "Cancelled" && booking.session_status !== "Active" && <button title="Cancel booking" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="grid h-8 w-8 place-items-center rounded-lg bg-red-400/10 text-red-300 hover:bg-red-400 hover:text-white disabled:opacity-40"><X size={16} /></button>}
                 </div></td>
               </tr>)}</tbody>
-            </table></div> : <div className="px-5 py-14 text-center"><p className="font-semibold text-white">No bookings found</p><p className="mt-1 text-sm text-muted">Try another date or status filter.</p></div>}
+            </table></div>
+            </> : <div className="px-5 py-14 text-center"><p className="font-semibold text-white">No bookings found</p><p className="mt-1 text-sm text-muted">Try another date or status filter.</p></div>}
           </div>
         </section>
       </section>
+      {settlingBooking && <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/85 p-0 backdrop-blur-sm md:items-center md:p-5" onMouseDown={(event) => event.target === event.currentTarget && busy !== settlingBooking.id && setSettlingBooking(null)}>
+        <section role="dialog" aria-modal="true" aria-labelledby="settlement-title" className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/10 bg-panel p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] md:rounded-3xl md:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="eyebrow mb-2">OPEN TABLE SETTLEMENT</p>
+              <h2 id="settlement-title" className="font-display text-3xl font-bold text-white">{settlingBooking.table_name}</h2>
+            </div>
+            <button type="button" disabled={busy === settlingBooking.id} onClick={() => setSettlingBooking(null)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/10 text-muted hover:text-white disabled:opacity-40" aria-label="Close settlement">×</button>
+          </div>
+          <p className="mt-3 rounded-xl border border-white/[.08] bg-ink/60 p-3 text-sm text-muted">Deposit paid: <strong className="tabular-nums text-white">{formatCurrency(settlingBooking.deposit_amount, settlingBooking.currency)}</strong><span className="ml-2">· {elapsed(settlingBooking.session_started_at)} elapsed</span></p>
+          <form onSubmit={endSession} className="mt-5 space-y-4">
+            <label className="field-label">Final total ({settlingBooking.currency}), including deposit
+              <input required type="number" inputMode="decimal" min="0" max="99999999" step="0.01" value={finalTotal} onChange={(event) => setFinalTotal(event.target.value)} className="field min-h-12 text-base" />
+            </label>
+            <p className="text-xs leading-5 text-muted">Enter the full session total. The deposit is already included.</p>
+            {settlementError && <p role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">{settlementError}</p>}
+            <div className="grid grid-cols-2 gap-3">
+              <button type="button" disabled={busy === settlingBooking.id} onClick={() => setSettlingBooking(null)} className="min-h-12 rounded-xl border border-white/10 px-4 text-sm font-bold text-white disabled:opacity-40">Keep session open</button>
+              <button type="submit" disabled={busy === settlingBooking.id} className="min-h-12 rounded-xl bg-lime px-4 text-sm font-bold text-ink disabled:opacity-50">{busy === settlingBooking.id ? "Saving…" : "Settle & Close"}</button>
+            </div>
+          </form>
+        </section>
+      </div>}
     </main>
   );
 }

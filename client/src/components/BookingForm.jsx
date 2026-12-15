@@ -32,35 +32,41 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
     table.status === "Available" &&
     (bookingType === "Open" || timeToMinutes(slot.time) + duration * 60 <= 24 * 60) &&
     !bookingOverlaps(bookings, table.id, slot.time, duration, bookingType);
-  const ussdHref = dialDetails
-    ? `tel:${dialDetails.dialCode.replaceAll("#", encodeURIComponent("#"))}`
-    : null;
+  const ussdHref = dialDetails?.href || null;
 
   function update(event) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
     setError("");
   }
 
-  function startPayment() {
+  function validatePayment() {
     setError("");
-    if (!formRef.current?.reportValidity()) return;
+    if (!formRef.current?.reportValidity()) return false;
     if (!isAvailable) {
       setError("This table is already booked for the selected time slot.");
-      return;
+      return false;
     }
     if (!merchantNumber) {
       setError(`${form.payment_method} merchant number is not configured for ${form.currency}. Please contact the hall.`);
-      return;
+      return false;
     }
     if (rate === null || rate === undefined) {
       setError(`${form.currency} pricing has not been configured by the hall.`);
-      return;
+      return false;
     }
     if (!ussdHref) {
       setError("A payment dial code could not be prepared. Please contact the hall.");
-      return;
+      return false;
     }
-    window.location.href = ussdHref;
+    return true;
+  }
+
+  function startPayment() {
+    if (validatePayment()) window.location.href = ussdHref;
+  }
+
+  function followDialLink(event) {
+    if (busy || !validatePayment()) event.preventDefault();
   }
 
   async function submit(event) {
@@ -99,87 +105,96 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
 
   return (
     <div className="fixed inset-0 z-30 flex items-end justify-center bg-ink/85 p-0 backdrop-blur-sm sm:items-center sm:p-5" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-white/10 bg-panel p-6 sm:rounded-3xl sm:p-8" role="dialog" aria-modal="true" aria-labelledby="booking-title">
-        <div className="mb-7 flex items-start justify-between">
+      <section className="max-h-[100dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl border border-white/10 bg-panel p-5 pb-6 md:max-h-[94vh] md:rounded-3xl md:p-8" role="dialog" aria-modal="true" aria-labelledby="booking-title">
+        <div className="mb-4 flex items-start justify-between">
           <div>
             <p className="eyebrow mb-2">RESERVE YOUR SPOT</p>
-            <h2 id="booking-title" className="font-display text-4xl font-bold text-white">{table.name}</h2>
+            <h2 id="booking-title" className="font-display text-3xl font-bold text-white md:text-4xl">{table.name}</h2>
             <p className="mt-1 text-sm text-muted"><span className="tabular-nums">{formatCurrency(rate, form.currency)}</span> / hour</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-full px-3 py-1 text-xl text-muted hover:bg-white/10 hover:text-white" aria-label="Close booking">×</button>
         </div>
-        <form ref={formRef} onSubmit={submit} className="space-y-5">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="field-label">Your name
-              <input required name="customer_name" value={form.customer_name} onChange={update} maxLength="100" autoComplete="name" className="field" placeholder="Full name" />
-            </label>
-            <label className="field-label">Phone number
-              <input required name="customer_phone" value={form.customer_phone} onChange={update} maxLength="30" autoComplete="tel" className="field" placeholder="+252 ..." />
-            </label>
-          </div>
-          <div className="rounded-2xl border border-white/[.08] bg-ink/70 p-4">
+        <form id="booking-form" ref={formRef} onSubmit={submit} className="space-y-4 pb-36 md:flex md:flex-col md:gap-5 md:space-y-0 md:pb-0">
+          <div className="rounded-2xl border border-white/[.08] bg-ink/70 p-3 md:order-2 md:p-4">
             <p className="eyebrow mb-3">BOOKING SUMMARY</p>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="font-semibold text-white">{table.name}</p>
-                <p className="mt-1 text-sm text-muted">
+                <p className="mt-1 text-xs leading-5 text-muted md:text-sm">
                   {new Date(`${slot.date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
                   <span className="mx-2 text-white/20">·</span><span className="tabular-nums">{slot.time}</span>
                   <span className="mx-2 text-white/20">·</span>
                   {bookingType === "Open" ? "Open Table · no fixed end" : `${duration} ${duration === 1 ? "hour" : "hours"}`}
                 </p>
               </div>
-              <div className="sm:text-right">
-                <p className="text-xs font-bold tracking-wider text-muted">{bookingType === "Open" ? "1-HOUR DEPOSIT" : "TOTAL"}</p>
-                <p className="tabular-nums mt-1 font-display text-2xl font-bold text-white">{formatCurrency(total, form.currency)}</p>
+              <div className="shrink-0 text-right md:self-end">
+                <p className="text-[10px] font-bold tracking-wider text-muted md:text-xs">{bookingType === "Open" ? "1-HOUR DEPOSIT" : "TOTAL"}</p>
+                <p className="tabular-nums mt-0.5 font-display text-xl font-bold text-white md:text-2xl">{formatCurrency(total, form.currency)}</p>
               </div>
             </div>
-            {bookingType === "Open" && <p className="mt-3 text-xs leading-5 text-muted">The hall will record your final total when play ends.</p>}
+            {bookingType === "Open" && <p className="mt-2 text-[11px] leading-4 text-muted md:mt-3 md:text-xs md:leading-5">The hall will record your final total when play ends.</p>}
           </div>
-          <div>
+          <div className="grid gap-3 md:order-1 md:grid-cols-2">
+            <label className="field-label">Your name
+              <input required name="customer_name" value={form.customer_name} onChange={update} maxLength="100" autoComplete="name" className="field" placeholder="Full name" />
+            </label>
+            <label className="field-label">Phone number
+              <input required name="customer_phone" value={form.customer_phone} onChange={update} maxLength="30" inputMode="tel" autoComplete="tel" className="field min-h-12 md:min-h-[44px]" placeholder="+252 ..." />
+            </label>
+          </div>
+          <div className="md:order-3">
             <p className="field-label mb-2">Choose currency</p>
             <div className="grid grid-cols-2 gap-3">
               {["USD", "SLSH"].map((currency) => {
                 const configured = currency === "USD" || settings.hourly_rate_slsh !== null;
                 return <button key={currency} type="button" disabled={!configured}
                   onClick={() => setForm((current) => ({ ...current, currency }))}
-                  className={`rounded-xl border px-4 py-3 text-left font-semibold transition ${form.currency === currency ? "border-lime bg-lime/10 text-lime" : "border-white/10 text-muted hover:border-white/30"} disabled:cursor-not-allowed disabled:opacity-40`}>
-                  {currency === "USD" ? "USD ($)" : "Somaliland Shilling (SLSH)"}
-                  {currency === "SLSH" && !configured && <span className="mt-1 block text-xs">Not configured</span>}
+                  aria-pressed={form.currency === currency}
+                  className={`min-h-12 rounded-xl border px-3 py-2 text-left font-bold transition md:min-h-0 md:px-4 md:py-3 ${form.currency === currency ? "border-lime bg-lime text-ink md:bg-lime/10 md:text-lime" : "border-white/20 bg-white/[.03] text-white hover:border-white/50 md:border-white/10 md:bg-transparent md:text-muted md:hover:border-white/30"} disabled:cursor-not-allowed disabled:opacity-40`}>
+                  <span className="block">{currency === "USD" ? "USD ($)" : "SLSH"}</span>
+                  {currency === "SLSH" && <span className={`mt-0.5 block text-[10px] font-semibold ${form.currency === currency ? "text-ink/70 md:text-lime/70" : "text-muted"}`}>{configured ? "Somaliland Shilling" : "Not configured"}</span>}
                 </button>;
               })}
             </div>
           </div>
-          <div>
+          <div className="md:order-4">
             <p className="field-label mb-2">Choose your payment method</p>
             <div className="grid grid-cols-2 gap-3">
               {paymentOptions.map(({ id }) => {
                 const providerKey = id === "Zaad" ? "zaad" : "edahab";
                 const optionMerchant = settings[`${providerKey}_merchant_${form.currency.toLowerCase()}`];
-                return <button key={id} type="button" onClick={() => setForm((current) => ({ ...current, payment_method: id }))} className={`rounded-xl border px-4 py-3 text-left font-semibold transition ${form.payment_method === id ? "border-lime bg-lime/10 text-lime" : "border-white/10 text-muted hover:border-white/30"}`}>
-                  <Smartphone size={17} className="mb-2" />{id}
-                  <span className="mt-1 block truncate text-xs font-normal text-muted">{optionMerchant || `Merchant number in ${form.currency} not configured`}</span>
+                return <button key={id} type="button" onClick={() => setForm((current) => ({ ...current, payment_method: id }))} aria-pressed={form.payment_method === id} className={`min-h-12 rounded-xl border px-3 py-2 text-left font-bold transition md:min-h-0 md:px-4 md:py-3 ${form.payment_method === id ? "border-lime bg-lime text-ink md:bg-lime/10 md:text-lime" : "border-white/20 bg-white/[.03] text-white hover:border-white/50 md:border-white/10 md:bg-transparent md:text-muted md:hover:border-white/30"}`}>
+                  <span className="flex items-center gap-2"><Smartphone size={16} />{id}</span>
+                  <span className={`mt-0.5 block truncate text-[10px] font-semibold ${form.payment_method === id ? "text-ink/70 md:text-lime/70" : "text-muted"}`}>{optionMerchant || `Merchant number in ${form.currency} not configured`}</span>
                 </button>;
               })}
             </div>
           </div>
-          <div className="rounded-2xl border border-white/[.08] bg-ink/70 p-4">
-            <p className="text-xs font-bold tracking-wider text-muted">PAYMENT METHOD</p>
-            <p className="mt-2 font-semibold text-white">{form.payment_method} · {form.currency}</p>
-            <p className="mt-1 text-sm text-muted">Merchant <span className="tabular-nums text-white">{merchantNumber || "Not configured"}</span></p>
-            <p className="mt-3 text-xs leading-5 text-muted">Pay in your phone dialer. Review and confirm the amount there, then return here to submit your booking for hall confirmation.</p>
+          <div className="rounded-xl border border-white/[.08] bg-ink/70 px-3 py-2.5 md:order-5 md:rounded-2xl md:p-4">
+            <p className="text-xs font-semibold text-white">{form.payment_method} · {form.currency} <span className="font-normal text-muted">· Merchant {merchantNumber || "not configured"}</span></p>
+            <p className="mt-1 text-[11px] leading-4 text-muted">Review the amount in your phone dialer, then return here to submit for hall confirmation.</p>
           </div>
-          {!isAvailable && <p className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">This table is already booked for the selected time slot.</p>}
-          {error && <p role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</p>}
-          <button type="button" disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} onClick={startPayment} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-5 py-4 font-bold text-ink transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50">
-            <Phone size={18} /> Pay with {form.payment_method}
-          </button>
-          <button type="submit" disabled={busy || !isAvailable} className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-5 py-3.5 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
-            {busy ? <LoaderCircle size={18} className="animate-spin" /> : <>I’ve paid <ArrowRight size={17} /></>}
-          </button>
-          <p className="text-center text-[11px] leading-relaxed text-muted">After paying in the dialer, return and tap “I’ve paid.” Your reservation stays pending until the hall confirms your payment.</p>
+          {!isAvailable && <p className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">This table is already booked for the selected time slot.</p>}
+          {error && <p role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">{error}</p>}
+          <div className="hidden space-y-3 md:order-7 md:block">
+            <button type="button" disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} onClick={startPayment} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-5 py-4 font-bold text-ink transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50">
+              <Phone size={18} /> Pay with {form.payment_method}
+            </button>
+            <button type="submit" disabled={busy || !isAvailable} className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-5 py-3.5 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
+              {busy ? <LoaderCircle size={18} className="animate-spin" /> : <>I’ve paid <ArrowRight size={17} /></>}
+            </button>
+          </div>
+          <p className="hidden text-center text-[11px] leading-relaxed text-muted md:order-8 md:block">After paying in the dialer, return and tap “I’ve paid.” Your reservation stays pending until the hall confirms your payment.</p>
         </form>
       </section>
+      <div className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-2 gap-2 border-t border-white/10 bg-panel/95 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/.25)] backdrop-blur md:hidden">
+        <a href={ussdHref || "#"} onClick={followDialLink} aria-disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-lime px-2 text-center text-sm font-bold text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
+          <Phone size={17} /> Dial {form.payment_method}
+        </a>
+        <button type="submit" form="booking-form" disabled={busy || !isAvailable} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/[.03] px-2 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
+          {busy ? <LoaderCircle size={17} className="animate-spin" /> : <>I’ve paid <ArrowRight size={16} /></>}
+        </button>
+      </div>
     </div>
   );
 }
