@@ -3,7 +3,7 @@ import { CircleDot } from "lucide-react";
 
 export default function TopBar({ admin = false }) {
   return (
-    <header className="flex items-center justify-between border-b border-white/[.08] px-5 py-5 sm:px-10">
+    <header className="flex items-center justify-between border-b border-white/[.08] px-5 py-3 md:px-10 md:py-5">
       <Link to="/" className="flex items-center gap-3" aria-label="BIG-SHOT home">
         <span className="grid h-10 w-10 place-items-center rounded-xl border border-lime/30 bg-lime/10 text-lime">
           <CircleDot size={23} strokeWidth={2.5} />

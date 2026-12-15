@@ -92,26 +92,26 @@ export default function HomePage() {
   return (
     <main className="min-h-screen bg-ink">
       <TopBar />
-      <section className="hero-wrap relative overflow-hidden px-5 pb-16 pt-16 sm:px-10 sm:pb-24 sm:pt-24">
+      <section className="hero-wrap relative overflow-hidden px-5 pb-8 pt-8 md:px-10 md:pb-24 md:pt-24">
         <div className="pointer-events-none absolute -right-36 -top-32 h-[440px] w-[440px] rounded-full border border-lime/10" />
         <div className="pointer-events-none absolute -right-12 -top-8 h-[300px] w-[300px] rounded-full border border-lime/10" />
         <div className="relative mx-auto max-w-7xl">
-          <p className="eyebrow mb-5 flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-lime shadow-[0_0_14px_#d1f36a]" /> GOOD GAMES. GREAT COMPANY.</p>
-          <h1 className="max-w-3xl font-display text-6xl font-bold uppercase leading-[.9] tracking-tight text-white sm:text-8xl">
+          <p className="eyebrow mb-2 flex items-center gap-2 md:mb-5"><span className="h-2 w-2 rounded-full bg-lime shadow-[0_0_14px_#d1f36a]" /> GOOD GAMES. GREAT COMPANY.</p>
+          <h1 className="max-w-3xl font-display text-5xl font-bold uppercase leading-[.9] tracking-tight text-white md:text-8xl">
             Your next<br /><span className="text-lime">break</span> starts here.
           </h1>
-          <p className="mt-7 max-w-[65ch] text-base leading-7 text-muted sm:text-lg">Claim your table, line up the shot, and make it a night to remember. Your game is waiting.</p>
-          <a href="#tables" className="group mt-8 inline-flex items-center gap-2 rounded-xl bg-lime px-5 py-3.5 text-sm font-bold text-ink transition hover:bg-white">Find your table <ArrowDown size={16} className="transition-transform group-hover:translate-y-0.5" /></a>
+          <p className="mt-5 max-w-[65ch] text-sm leading-6 text-muted md:mt-7 md:text-lg md:leading-7">Claim your table, line up the shot, and make it a night to remember. Your game is waiting.</p>
+          <a href="#tables" className="group mt-6 inline-flex min-h-12 items-center gap-2 rounded-xl bg-lime px-5 py-3.5 text-sm font-bold text-ink transition hover:bg-white md:mt-8">Find your table <ArrowDown size={16} className="transition-transform group-hover:translate-y-0.5" /></a>
         </div>
       </section>
-      <section id="tables" className="scroll-mt-6 mx-auto max-w-7xl px-5 pb-24 pt-9 sm:px-10">
-        <div className="mb-8 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <section id="tables" className="scroll-mt-6 mx-auto max-w-7xl px-5 pb-24 pt-6 md:px-10 md:pt-9">
+        <div className="mb-6 flex flex-col gap-4 md:mb-8 md:gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="eyebrow mb-3">PICK YOUR TABLE</p>
-            <h2 className="font-display text-4xl font-bold text-white sm:text-5xl">The tables are <span className="text-lime">set.</span></h2>
+            <p className="eyebrow mb-1 md:mb-3">PICK YOUR TABLE</p>
+            <h2 className="font-display text-4xl font-bold text-white md:text-5xl">The tables are <span className="text-lime">set.</span></h2>
             <p className="mt-2 max-w-[65ch] text-sm leading-6 text-muted">Choose your time to see live availability.</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/[.08] bg-panel/80 p-4 sm:grid-cols-4 sm:p-5">
+          <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-white/[.08] bg-panel/80 p-3 md:grid-cols-4 md:gap-3 md:p-5">
             <label className="field-label">Date<input type="date" value={date} min={new Date().toLocaleDateString("en-CA")} onChange={(event) => setDate(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
             <label className="field-label">Start<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
             <label className="field-label">Booking<select value={bookingType} onChange={(event) => setBookingType(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs"><option value="Fixed">Fixed time</option><option value="Open">Open Table</option></select></label>
@@ -122,7 +122,7 @@ export default function HomePage() {
         </div>
         <div className="mb-5 flex items-center justify-between border-b border-white/[.08] pb-4">
           <p className="text-sm text-muted"><span className="tabular-nums font-bold text-white">{availableCount}</span> of <span className="tabular-nums">{tables.length}</span> tables available</p>
-          <p className="hidden items-center gap-2 text-xs text-muted sm:flex"><span className="h-2 w-2 rounded-full bg-lime" /> Available <span className="ml-3 h-2 w-2 rounded-full bg-white/25" /> Unavailable</p>
+          <p className="hidden items-center gap-2 text-xs text-muted md:flex"><span className="h-2 w-2 rounded-full bg-lime" /> Available <span className="ml-3 h-2 w-2 rounded-full bg-white/25" /> Unavailable</p>
         </div>
         {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
         {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -136,7 +136,7 @@ export default function HomePage() {
           </button>
         </div>}
         {loading ? (
-          <div role="status" aria-label="Loading table availability" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div role="status" aria-label="Loading table availability" className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <span className="sr-only">Loading table availability…</span>
             {Array.from({ length: 5 }, (_, index) => (
               <div key={index} aria-hidden="true" className="min-h-52 animate-pulse rounded-2xl border border-white/[.06] bg-panel/70 p-6">
@@ -148,14 +148,14 @@ export default function HomePage() {
             ))}
           </div>
         ) : tables.length > 0 ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {tables.map((table, index) => {
               const isAvailable = table.status === "Available" && !table.walk_in_occupied &&
                 (bookingType === "Open" || timeToMinutes(time) + duration * 60 <= 24 * 60) &&
                 !bookingOverlaps(bookings, table.id, time, bookingType === "Open" ? 1 : duration, bookingType);
               const reason = table.walk_in_occupied ? "Occupied for walk-in" : table.status === "Maintenance" ? "Under maintenance" : "Booked for this time";
               return (
-                <article key={table.id} className={`table-card group relative flex min-h-56 flex-col overflow-hidden rounded-2xl border p-5 transition duration-200 sm:p-6 ${isAvailable ? "border-white/[.08] bg-panel hover:-translate-y-1 hover:border-lime/40 hover:bg-[#1d211b]" : "border-white/[.06] bg-panel/60"}`} style={{ animationDelay: `${index * 45}ms` }}>
+                <article key={table.id} className={`table-card group relative flex min-h-56 flex-col overflow-hidden rounded-2xl border p-5 transition duration-200 md:p-6 ${isAvailable ? "border-white/[.08] bg-panel hover:-translate-y-1 hover:border-lime/40 hover:bg-[#1d211b]" : "border-white/[.06] bg-panel/60"}`} style={{ animationDelay: `${index * 45}ms` }}>
                   <div className="mb-7 flex items-center justify-between gap-2">
                     <span className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/[.025] text-muted"><CircleDot size={18} /></span>
                     <span className={`inline-flex max-w-[70%] items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${isAvailable ? "bg-lime/10 text-lime" : "bg-white/[.06] text-muted"}`}><span className={`h-1.5 w-1.5 shrink-0 rounded-full ${isAvailable ? "bg-lime" : "bg-muted"}`} />{isAvailable ? "Available" : reason}</span>
@@ -167,7 +167,7 @@ export default function HomePage() {
                     <p><span className="tabular-nums">{settings ? formatCurrency(settings.hourly_rate_usd, "USD") : "—"}</span><span className="text-xs"> / hr</span></p>
                     {settings?.hourly_rate_slsh !== null && settings?.hourly_rate_slsh !== undefined && <p className="text-xs"><span className="tabular-nums">{formatCurrency(settings.hourly_rate_slsh, "SLSH")}</span> / hr</p>}
                   </div>
-                  <button disabled={!isAvailable} onClick={() => setSelected(table)} className="mt-5 flex min-h-10 w-full items-center justify-between rounded-xl border border-white/10 bg-white/[.025] px-3 text-xs font-bold text-white transition hover:border-lime/40 hover:bg-lime hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label={`Reserve ${table.name}`}>
+                  <button disabled={!isAvailable} onClick={() => setSelected(table)} className="mt-5 flex min-h-12 w-full items-center justify-between rounded-xl border border-white/10 bg-white/[.025] px-3 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-lime hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 md:min-h-10 md:text-xs" aria-label={`Reserve ${table.name}`}>
                     {isAvailable ? "Reserve table" : "Unavailable"}<ArrowUpRight size={16} />
                   </button>
                 </article>
@@ -175,7 +175,7 @@ export default function HomePage() {
             })}
           </div>
         ) : null}
-        {!loading && tables.length === 0 && !error && <div className="rounded-2xl border border-white/[.08] bg-panel px-6 py-10 text-center sm:py-12">
+        {!loading && tables.length === 0 && !error && <div className="rounded-2xl border border-white/[.08] bg-panel px-6 py-10 text-center md:py-12">
           <span className="mx-auto grid h-12 w-12 place-items-center rounded-full border border-white/10 bg-white/[.025] text-muted"><CircleDot size={20} /></span>
           <p className="mt-4 font-semibold text-white">No tables are available yet</p>
           <p className="mx-auto mt-2 max-w-[55ch] text-sm leading-6 text-muted">The hall has not returned any tables. If this seems unexpected, the owner may need to add tables in the dashboard.</p>

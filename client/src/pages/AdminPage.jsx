@@ -290,9 +290,13 @@ export default function AdminPage() {
                   <span className="mt-2 flex items-center justify-between gap-2 text-xs"><span className="text-muted">Hourly rate · Open Table deposit</span><strong className="shrink-0 tabular-nums text-white">{settingsDraft.hourly_rate_usd !== "" && Number.isFinite(Number(settingsDraft.hourly_rate_usd)) ? formatCurrency(Number(settingsDraft.hourly_rate_usd), "USD") : "—"}</strong></span>
                 </label>
                 <label className="field-label">Somaliland Shilling (SLSH) per hour
-                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input type="number" inputMode="numeric" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_slsh} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_slsh: event.target.value }))} className="field field-with-prefix min-h-12" placeholder="Leave blank to disable SLSH" /></span>
+                  <span className="relative mt-1 block"><CircleDollarSign size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input type="number" inputMode="decimal" min="0.01" max="99999999" step="0.01" value={settingsDraft.hourly_rate_slsh} onChange={(event) => setSettingsDraft((current) => ({ ...current, hourly_rate_slsh: event.target.value }))} className="field field-with-prefix min-h-12" placeholder="Leave blank to disable SLSH" /></span>
                   <span className="mt-2 flex items-center justify-between gap-2 text-xs"><span className="text-muted">Hourly rate · Open Table deposit</span><strong className="shrink-0 tabular-nums text-white">{settingsDraft.hourly_rate_slsh !== "" && Number.isFinite(Number(settingsDraft.hourly_rate_slsh)) ? formatCurrency(Number(settingsDraft.hourly_rate_slsh), "SLSH") : "Disabled"}</strong></span>
                 </label>
+                <div className="mt-4 md:hidden">
+                  {settingsSaved && <p role="status" className="mb-2 rounded-lg bg-lime/10 px-3 py-2 text-sm font-semibold text-lime">Rates and payment settings saved.</p>}
+                  <button type="submit" disabled={busy === "settings"} className="min-h-12 w-full rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50">{busy === "settings" ? "Saving…" : "Save Rates & Payment Settings"}</button>
+                </div>
               </div>
               <div className="space-y-4">
                 <h3 className="font-semibold text-white">Payment merchant numbers</h3>
@@ -322,7 +326,7 @@ export default function AdminPage() {
                 </label>)}
               </div>
             </div>
-            <div className="sticky bottom-2 z-20 -mx-4 mt-5 border-t border-white/10 bg-panel/95 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/.2)] backdrop-blur md:static md:mx-0 md:border-0 md:bg-transparent md:p-0 md:pb-0 md:shadow-none md:backdrop-blur-none">
+            <div className="hidden md:mt-5 md:block">
               {settingsSaved && <p role="status" className="mb-2 rounded-lg bg-lime/10 px-3 py-2 text-sm font-semibold text-lime">Rates and payment settings saved.</p>}
               <button disabled={busy === "settings"} className="min-h-12 w-full rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50 md:min-h-0 md:w-auto">{busy === "settings" ? "Saving…" : "Save Rates & Payment Settings"}</button>
             </div>
@@ -378,7 +382,7 @@ export default function AdminPage() {
                       <span>{booking.payment_method} · {booking.currency}</span>
                     </div>
                     <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/[.08] pt-3">
-                      <span className="text-xs text-muted">{booking.booking_type === "Open" ? "Deposit" : "Total paid"}</span>
+                      <span className="text-xs text-muted">{booking.booking_type === "Open" ? "1-hour deposit" : "Booking total"}</span>
                       <strong className="tabular-nums text-white">{formatCurrency(booking.booking_type === "Open" ? booking.deposit_amount ?? booking.total_amount : booking.total_amount, booking.currency)}</strong>
                     </div>
                     {booking.session_status === "Active" && <p role="status" className="mt-2 text-xs font-bold text-lime">ACTIVE · {elapsed(booking.session_started_at)} elapsed</p>}
@@ -386,7 +390,7 @@ export default function AdminPage() {
                     <div className="mt-3 flex gap-2">
                       {booking.status === "Pending" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Confirm Payment</button>}
                       {booking.booking_type === "Open" && booking.status === "Confirmed" && !booking.session_status && <button type="button" disabled={busy === booking.id} onClick={() => startSession(booking.id)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">{busy === booking.id ? "Starting…" : "Start Deposit Session"}</button>}
-                      {booking.session_status === "Active" && <button type="button" disabled={busy === booking.id} onClick={() => openSettlement(booking)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Settle / Close Session</button>}
+                      {booking.session_status === "Active" && <button type="button" disabled={busy === booking.id} onClick={() => openSettlement(booking)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Settle Session</button>}
                       {booking.status !== "Cancelled" && booking.session_status !== "Active" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="min-h-12 rounded-xl border border-red-300/20 px-3 text-sm font-semibold text-red-200 disabled:opacity-40">Cancel</button>}
                     </div>
                   </article>

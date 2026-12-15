@@ -104,7 +104,7 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
   }
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center bg-ink/85 p-0 backdrop-blur-sm sm:items-center sm:p-5" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-30 flex items-end justify-center bg-ink/85 p-0 backdrop-blur-sm md:items-center md:p-5" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="max-h-[100dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-3xl border border-white/10 bg-panel p-5 pb-6 md:max-h-[94vh] md:rounded-3xl md:p-8" role="dialog" aria-modal="true" aria-labelledby="booking-title">
         <div className="mb-4 flex items-start justify-between">
           <div>
