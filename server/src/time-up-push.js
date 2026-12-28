@@ -1,7 +1,9 @@
-import webpush from "web-push";
+import { createRequire } from "node:module";
 import { config } from "./config.js";
 import { supabaseAdmin } from "./supabase.js";
 import { getHargeisaBookingEndEpoch, getHargeisaDateTime } from "../../shared/time.js";
+
+const webpush = createRequire(import.meta.url)("web-push");
 
 let dispatchInProgress = false;
 
