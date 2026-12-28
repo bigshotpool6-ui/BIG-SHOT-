@@ -1,12 +1,59 @@
-import { useCallback, useEffect, useState } from "react";
-import { Check, CircleDollarSign, LogOut, RefreshCw, Shield, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Bell, BellOff, Check, CircleDollarSign, LogOut, RefreshCw, Shield, Volume2, VolumeX, X } from "lucide-react";
 import TopBar from "../components/TopBar.jsx";
 import { apiRequest } from "../lib/api.js";
+import { clearDeferredInstallPrompt, getDeferredInstallPrompt } from "../lib/pwa-install.js";
 import { supabase } from "../lib/supabase.js";
 import { DEFAULT_USSD_FORMATS, formatCurrency } from "../../../shared/booking.js";
+import {
+  formatHargeisaDate,
+  formatHargeisaTime,
+  getHargeisaBookingEndEpoch,
+  getHargeisaDateTime,
+} from "../../../shared/time.js";
 
 function dateToday() {
-  return new Date().toLocaleDateString("en-CA");
+  return getHargeisaDateTime().date;
+}
+
+function playTimeUpChime(audioContextRef, onPlaybackBlocked) {
+  if (!window.AudioContext) {
+    onPlaybackBlocked();
+    return;
+  }
+  if (!audioContextRef.current) audioContextRef.current = new window.AudioContext();
+  const context = audioContextRef.current;
+  const playNotes = () => {
+    const start = context.currentTime;
+    [659.25, 880].forEach((frequency, index) => {
+      const offset = index * 0.18;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0, start + offset);
+      gain.gain.linearRampToValueAtTime(0.045, start + offset + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + offset + 0.25);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(start + offset);
+      oscillator.stop(start + offset + 0.26);
+    });
+  };
+  if (context.state === "running") playNotes();
+  else context.resume().then(playNotes, onPlaybackBlocked);
+}
+
+function overdueDuration(milliseconds) {
+  const minutes = Math.floor(milliseconds / 60_000);
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+function decodeApplicationServerKey(encodedKey) {
+  const padding = "=".repeat((4 - encodedKey.length % 4) % 4);
+  const base64 = `${encodedKey}${padding}`.replaceAll("-", "+").replaceAll("_", "/");
+  return Uint8Array.from(window.atob(base64), (character) => character.charCodeAt(0));
 }
 
 export default function AdminPage() {
@@ -17,6 +64,7 @@ export default function AdminPage() {
   const [date, setDate] = useState(dateToday());
   const [statusFilter, setStatusFilter] = useState("All");
   const [bookings, setBookings] = useState([]);
+  const [monitoredBookings, setMonitoredBookings] = useState([]);
   const [tables, setTables] = useState([]);
   const [dataLoading, setDataLoading] = useState(true);
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
@@ -25,14 +73,42 @@ export default function AdminPage() {
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [clock, setClock] = useState(Date.now());
+  const [clock, setClock] = useState(Date.now);
+  const [muted, setMuted] = useState(false);
+  const [audioError, setAudioError] = useState("");
+  const [pushStatus, setPushStatus] = useState({ configured: false, publicKey: null, subscribed: false });
+  const [pushError, setPushError] = useState("");
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [installError, setInstallError] = useState("");
+  const [isInstalled, setIsInstalled] = useState(() => window.matchMedia("(display-mode: standalone)").matches);
+  const [dismissedTimeUp, setDismissedTimeUp] = useState(() => new Set());
   const [settlingBooking, setSettlingBooking] = useState(null);
   const [finalTotal, setFinalTotal] = useState("");
   const [settlementError, setSettlementError] = useState("");
+  const audioContextRef = useRef(null);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 30000);
+    const timer = window.setInterval(() => setClock(Date.now()), 5000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const updateInstallPrompt = () => setInstallPrompt(getDeferredInstallPrompt());
+    const handleInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+    };
+    updateInstallPrompt();
+    window.addEventListener("pwa-install-available", updateInstallPrompt);
+    window.addEventListener("pwa-app-installed", handleInstalled);
+    return () => {
+      window.removeEventListener("pwa-install-available", updateInstallPrompt);
+      window.removeEventListener("pwa-app-installed", handleInstalled);
+    };
+  }, []);
+
+  useEffect(() => () => {
+    if (audioContextRef.current?.state !== "closed") audioContextRef.current?.close();
   }, []);
 
   useEffect(() => {
@@ -58,12 +134,14 @@ export default function AdminPage() {
     try {
       const params = new URLSearchParams({ date });
       if (statusFilter !== "All") params.set("status", statusFilter);
-      const [bookingResult, tableResult, settingsResult] = await Promise.all([
+      const [bookingResult, monitorResult, tableResult, settingsResult] = await Promise.all([
         apiRequest(`/api/admin/bookings?${params}`, { token: session.access_token }),
+        apiRequest("/api/admin/bookings/monitor", { token: session.access_token }),
         apiRequest("/api/admin/tables", { token: session.access_token }),
         apiRequest("/api/admin/settings", { token: session.access_token }),
       ]);
       setBookings(bookingResult.bookings);
+      setMonitoredBookings(monitorResult.bookings);
       setTables(tableResult.tables);
       setSettings(settingsResult.settings);
       setSettingsDraft({
@@ -90,6 +168,85 @@ export default function AdminPage() {
   }, [session, date, statusFilter]);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  useEffect(() => {
+    if (!session?.access_token) return undefined;
+    let active = true;
+    const monitor = async () => {
+      try {
+        const result = await apiRequest("/api/admin/bookings/monitor", { token: session.access_token });
+        if (active) setMonitoredBookings(result.bookings);
+      } catch (reason) {
+        if (active) setError(reason instanceof TypeError || reason.message === "Failed to fetch"
+          ? "The owner dashboard service couldn't be reached."
+          : reason.message || "Active bookings couldn't be monitored.");
+      }
+    };
+    const timer = window.setInterval(monitor, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session?.access_token) return undefined;
+    if (!("serviceWorker" in navigator)) {
+      setPushError("This browser does not support background push notifications.");
+      return undefined;
+    }
+    let active = true;
+    const preparePush = async () => {
+      try {
+        const [registration, status] = await Promise.all([
+          navigator.serviceWorker.register("/sw.js"),
+          apiRequest("/api/admin/push/status", { token: session.access_token }),
+        ]);
+        if (!status.configured || !status.publicKey) {
+          if (active) setPushStatus({ configured: false, publicKey: null, subscribed: false });
+          return;
+        }
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await apiRequest("/api/admin/push/subscriptions", {
+            method: "POST",
+            token: session.access_token,
+            body: JSON.stringify(subscription),
+          });
+        }
+        if (active) setPushStatus({
+          configured: true,
+          publicKey: status.publicKey,
+          subscribed: Boolean(subscription),
+        });
+      } catch (reason) {
+        if (active) setPushError(reason.message || "Background notifications could not be initialized.");
+      }
+    };
+    preparePush();
+    return () => { active = false; };
+  }, [session]);
+
+  const timeUpBookings = monitoredBookings
+    .filter((booking) => booking.status === "Confirmed" && booking.booking_type === "Fixed")
+    .map((booking) => ({
+      ...booking,
+      endEpoch: getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, booking.duration_hours),
+    }))
+    .filter((booking) => Number.isFinite(booking.endEpoch) && booking.endEpoch <= clock);
+  const visibleTimeUpBookings = timeUpBookings.filter((booking) => !dismissedTimeUp.has(booking.id));
+  const timeUpIds = new Set(timeUpBookings.map((booking) => booking.id));
+  const hasTimeUpAlerts = visibleTimeUpBookings.length > 0;
+
+  useEffect(() => {
+    if (!hasTimeUpAlerts || muted) return undefined;
+    const play = () => playTimeUpChime(audioContextRef, () => {
+      setAudioError("Sound alerts are blocked by this browser. Use desktop alerts or allow audio for this page.");
+    });
+    play();
+    const timer = window.setInterval(play, 60000);
+    return () => window.clearInterval(timer);
+  }, [hasTimeUpAlerts, muted]);
 
   async function login(event) {
     event.preventDefault();
@@ -210,9 +367,81 @@ export default function AdminPage() {
     }
   }
 
+  function dismissTimeUp(id) {
+    setDismissedTimeUp((current) => new Set(current).add(id));
+  }
+
+  async function installOwnerApp() {
+    if (!installPrompt) return;
+    setInstallError("");
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setIsInstalled(true);
+    } catch (reason) {
+      setInstallError(reason.message || "The owner app could not be installed.");
+    } finally {
+      clearDeferredInstallPrompt();
+      setInstallPrompt(null);
+    }
+  }
+
+  async function enablePushNotifications() {
+    setPushError("");
+    if (!pushStatus.configured || !pushStatus.publicKey) {
+      setPushError("Background alerts need VAPID keys configured on the booking server.");
+      return;
+    }
+    if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+      setPushError("This browser does not support background push notifications.");
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushError("Allow notifications in your browser settings to receive booking alerts.");
+        return;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription() ||
+        await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeApplicationServerKey(pushStatus.publicKey),
+        });
+      await apiRequest("/api/admin/push/subscriptions", {
+        method: "POST",
+        token: session.access_token,
+        body: JSON.stringify(subscription),
+      });
+      setPushStatus((current) => ({ ...current, subscribed: true }));
+    } catch (reason) {
+      setPushError(reason.message || "Background alerts could not be enabled.");
+    }
+  }
+
+  async function disablePushNotifications() {
+    setPushError("");
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        await apiRequest("/api/admin/push/subscriptions", {
+          method: "DELETE",
+          token: session.access_token,
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+        });
+        await subscription.unsubscribe();
+      }
+      setPushStatus((current) => ({ ...current, subscribed: false }));
+    } catch (reason) {
+      setPushError(reason.message || "Background alerts could not be disabled.");
+    }
+  }
+
   async function logout() {
     await supabase.auth.signOut();
     setBookings([]);
+    setMonitoredBookings([]);
     setTables([]);
     setSettings(null);
     setSettingsDraft(null);
@@ -264,9 +493,24 @@ export default function AdminPage() {
       <TopBar admin />
       <section className="mx-auto max-w-7xl min-w-0 px-4 py-8 sm:px-10 sm:py-10">
         <div className="mb-9 flex flex-wrap items-end justify-between gap-5">
-          <div><p className="eyebrow mb-2">HALL CONTROL</p><h1 className="font-display text-5xl font-bold text-white">Dashboard<span className="text-lime">.</span></h1><p className="mt-2 text-sm text-muted">Manage reservations, open sessions, payments, and hall-wide pricing.</p></div>
-          <button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-muted hover:border-white/30 hover:text-white"><LogOut size={15} /> Sign out</button>
+          <div><p className="eyebrow mb-2">HALL CONTROL</p><h1 className="font-display text-5xl font-bold text-white">Dashboard<span className="text-lime">.</span></h1><p className="mt-2 text-sm text-muted">Manage reservations, open sessions, payments, and hall-wide pricing.</p><p className="mt-2 text-xs font-semibold text-lime">Hargeisa · {formatHargeisaTime(clock, { seconds: true })} (UTC+3)</p></div>
+          <div className="flex flex-wrap gap-2">
+            {!isInstalled && installPrompt
+              ? <button type="button" onClick={installOwnerApp} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-lime/30 bg-lime/10 px-3 text-xs font-bold text-lime hover:bg-lime hover:text-ink">Install owner app</button>
+              : !isInstalled && <span className="self-center text-xs text-muted">Install from your browser menu</span>}
+            <button type="button" onClick={() => setMuted((current) => !current)} aria-pressed={!muted} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs font-semibold text-muted hover:border-white/30 hover:text-white">
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}{muted ? "Unmute chime" : "Mute chime"}
+            </button>
+            <button type="button" onClick={() => pushStatus.subscribed ? disablePushNotifications() : enablePushNotifications()} disabled={!pushStatus.configured || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)} aria-pressed={pushStatus.subscribed} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs font-semibold text-muted hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
+              {pushStatus.subscribed ? <Bell size={15} /> : <BellOff size={15} />}{pushStatus.subscribed ? "Disable background alerts" : pushStatus.configured ? "Enable background alerts" : "Push setup required"}
+            </button>
+            <button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-muted hover:border-white/30 hover:text-white"><LogOut size={15} /> Sign out</button>
+          </div>
         </div>
+        {!pushStatus.configured && <p className="mb-3 text-xs text-muted">Closed-app alerts require VAPID keys on the API server.</p>}
+        {installError && <p role="alert" className="mb-3 text-xs text-amber-200">{installError}</p>}
+        {audioError && <p role="status" className="mb-5 text-xs text-amber-200">{audioError}</p>}
+        {pushError && <p role="alert" className="mb-5 text-xs text-amber-200">{pushError}</p>}
         {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="font-semibold text-red-200">{error}</p>
@@ -274,6 +518,21 @@ export default function AdminPage() {
           </div>
           {dataLoadFailed && <button type="button" onClick={loadData} disabled={dataLoading} className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-red-300/20 px-4 text-sm font-bold text-red-100 transition hover:border-red-200/50 hover:bg-red-300/10 disabled:opacity-50">{dataLoading ? "Retrying…" : "Retry dashboard"}</button>}
         </div>}
+        {visibleTimeUpBookings.length > 0 && <section role="alert" aria-live="assertive" className="mb-6 rounded-2xl border border-red-400/40 bg-red-400/10 p-4 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-2xl font-bold text-red-200">TIME UP · {visibleTimeUpBookings.length} booking{visibleTimeUpBookings.length === 1 ? "" : "s"}</h2>
+            <p className="text-xs font-semibold text-red-100/80">Confirm completion or dismiss each alert.</p>
+          </div>
+          <div className="space-y-2">
+            {visibleTimeUpBookings.map((booking) => <div key={booking.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300/20 bg-ink/40 p-3">
+              <p className="min-w-0 flex-1 text-sm font-semibold text-white">{booking.table_name} <span className="text-red-200">· OVERDUE {overdueDuration(clock - booking.endEpoch)}</span></p>
+              <div className="flex gap-2">
+                <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Completed")} className="min-h-10 rounded-lg bg-lime px-3 text-xs font-bold text-ink disabled:opacity-40">{busy === booking.id ? "Saving…" : "Complete booking"}</button>
+                <button type="button" onClick={() => dismissTimeUp(booking.id)} className="min-h-10 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white hover:bg-white/10">Dismiss</button>
+              </div>
+            </div>)}
+          </div>
+        </section>}
         <div className="mb-10 grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">TOTAL TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-white">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : tables.length}<span className="ml-2 text-sm font-normal text-muted">in hall</span></p></div>
           <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">PENDING PAYMENTS</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : pendingCount}<span className="ml-2 text-sm font-normal text-muted">to review</span></p></div>
@@ -339,8 +598,11 @@ export default function AdminPage() {
           </div> : dataLoadFailed ? <p className="mb-8 rounded-2xl border border-white/[.08] bg-panel p-6 text-sm text-muted">Hall settings could not be loaded. Use Refresh bookings to try again.</p> : null}
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">YOUR FLOOR</p><h2 className="font-display text-3xl font-bold text-white">Tables</h2></div></div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {dataLoading ? Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden="true" className="min-h-40 animate-pulse rounded-2xl border border-white/[.06] bg-panel p-6"><div className="h-7 w-24 rounded bg-white/[.06]" /><div className="mt-5 h-4 w-28 rounded bg-white/[.06]" /><div className="mt-5 h-9 rounded-lg bg-white/[.06]" /><div className="mt-2 h-9 rounded-lg bg-white/[.06]" /></div>) : dataLoadFailed ? <p className="text-sm text-muted">Table details could not be loaded.</p> : tables.length ? tables.map((table) => <article key={table.id} className="rounded-2xl border border-white/[.08] bg-panel p-5">
-              <div className="mb-4 flex items-center justify-between"><h3 className="font-display text-2xl font-bold text-white">{table.name}</h3><span className={`h-2 w-2 rounded-full ${table.status === "Available" && !table.walk_in_occupied ? "bg-lime" : "bg-orange-300"}`} /></div>
+            {dataLoading ? Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden="true" className="min-h-40 animate-pulse rounded-2xl border border-white/[.06] bg-panel p-6"><div className="h-7 w-24 rounded bg-white/[.06]" /><div className="mt-5 h-4 w-28 rounded bg-white/[.06]" /><div className="mt-5 h-9 rounded-lg bg-white/[.06]" /><div className="mt-2 h-9 rounded-lg bg-white/[.06]" /></div>) : dataLoadFailed ? <p className="text-sm text-muted">Table details could not be loaded.</p> : tables.length ? tables.map((table) => {
+              const overdueBooking = timeUpBookings.find((booking) => booking.table_id === table.id);
+              return <article key={table.id} className={`rounded-2xl border p-5 ${overdueBooking ? "border-red-400/50 bg-red-400/[.08]" : "border-white/[.08] bg-panel"}`}>
+              <div className="mb-4 flex items-center justify-between"><h3 className="font-display text-2xl font-bold text-white">{table.name}</h3><span className={`h-2 w-2 rounded-full ${overdueBooking ? "bg-red-300" : table.status === "Available" && !table.walk_in_occupied ? "bg-lime" : "bg-orange-300"}`} /></div>
+              {overdueBooking && <p className="mb-3 rounded-lg bg-red-400/15 px-3 py-2 text-xs font-bold text-red-200">TIME UP · {overdueDuration(clock - overdueBooking.endEpoch)} overdue</p>}
               {settings && <p className="text-sm text-muted"><span className="tabular-nums">{formatCurrency(settings.hourly_rate_usd, "USD")}</span> / hr{settings.hourly_rate_slsh !== null ? <> · <span className="tabular-nums">{formatCurrency(settings.hourly_rate_slsh, "SLSH")}</span> / hr</> : ""}</p>}
               <button disabled={busy === table.id} onClick={() => updateTable(table.id, { walk_in_occupied: !table.walk_in_occupied })} className="mt-3 w-full rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-muted transition hover:border-lime hover:text-lime disabled:opacity-40">
                 {table.walk_in_occupied ? "Mark available" : "Mark occupied for walk-in"}
@@ -348,7 +610,7 @@ export default function AdminPage() {
               <button disabled={busy === table.id} onClick={() => updateTable(table.id, { status: table.status === "Maintenance" ? "Available" : "Maintenance" })} className="mt-2 w-full rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-muted transition hover:border-white/30 hover:text-white disabled:opacity-40">
                 {table.status === "Maintenance" ? "Return to service" : "Mark maintenance"}
               </button>
-            </article>) : <div className="rounded-2xl border border-white/[.08] bg-panel px-5 py-8 text-center sm:col-span-2 lg:col-span-3 xl:col-span-5">
+            </article>;}) : <div className="rounded-2xl border border-white/[.08] bg-panel px-5 py-8 text-center sm:col-span-2 lg:col-span-3 xl:col-span-5">
               <p className="font-semibold text-white">No tables are configured yet</p>
               <p className="mt-2 text-sm text-muted">Add tables to your hall setup, then refresh to see them here.</p>
               <button type="button" onClick={loadData} disabled={dataLoading} className="mt-4 inline-flex min-h-10 items-center justify-center rounded-xl border border-white/10 px-4 text-sm font-bold text-white transition hover:border-lime/40 hover:text-lime disabled:opacity-50">Refresh tables</button>
@@ -360,7 +622,7 @@ export default function AdminPage() {
             <div><p className="eyebrow mb-2">RESERVATIONS</p><h2 className="font-display text-3xl font-bold text-white">Bookings</h2></div>
             <div className="flex flex-wrap gap-2">
               <input aria-label="Filter bookings by date" type="date" value={date} onChange={(event) => setDate(event.target.value)} className="field w-auto" />
-              <select aria-label="Filter bookings by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="field w-auto"><option>All</option><option>Pending</option><option>Confirmed</option><option>Cancelled</option></select>
+              <select aria-label="Filter bookings by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="field w-auto"><option>All</option><option>Pending</option><option>Confirmed</option><option>Cancelled</option><option>Completed</option></select>
               <button onClick={loadData} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-muted hover:text-lime" aria-label="Refresh bookings"><RefreshCw size={16} /></button>
             </div>
           </div>
@@ -368,17 +630,18 @@ export default function AdminPage() {
             {dataLoading ? <div role="status" aria-label="Loading bookings" className="divide-y divide-white/[.06]"><span className="sr-only">Loading bookings…</span>{Array.from({ length: 4 }, (_, row) => <div key={row} aria-hidden="true" className="grid grid-cols-3 gap-5 px-5 py-5 sm:grid-cols-6">{Array.from({ length: 6 }, (_, cell) => <div key={cell} className="h-4 animate-pulse rounded bg-white/[.06]" />)}</div>)}</div> : dataLoadFailed ? <div className="px-5 py-14 text-center"><p className="font-semibold text-white">Bookings could not be loaded</p><p className="mt-1 text-sm text-muted">Use Refresh bookings to try again.</p></div> : bookings.length ? <>
               <div className="space-y-3 p-3 md:hidden">
                 {bookings.map((booking) => (
-                  <article key={booking.id} className="min-w-0 rounded-xl border border-white/[.08] bg-ink/40 p-4">
+                  <article key={booking.id} className={`min-w-0 rounded-xl border p-4 ${timeUpIds.has(booking.id) ? "border-red-400/50 bg-red-400/[.08]" : "border-white/[.08] bg-ink/40"}`}>
                     <div className="flex min-w-0 items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="eyebrow mb-1 text-[9px]">{booking.booking_type === "Open" ? "OPEN TABLE" : "BOOKING"}</p>
                         <h3 className="truncate font-semibold text-white">{booking.table_name}</h3>
                       </div>
-                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
+                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : booking.status === "Completed" ? "bg-white/10 text-white/70" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
                     </div>
+                    {timeUpIds.has(booking.id) && <p className="mt-2 text-xs font-extrabold tracking-wide text-red-200">TIME UP · {overdueDuration(clock - getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, booking.duration_hours))} overdue</p>}
                     <p className="mt-2 break-all text-sm text-muted">{booking.customer_name} · {booking.customer_phone}</p>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
-                      <span className="tabular-nums">{booking.booking_date} · {booking.start_time.slice(0, 5)}</span>
+                      <span className="tabular-nums">{formatHargeisaDate(booking.booking_date, { weekday: "short", month: "short", day: "numeric" })} · {booking.start_time.slice(0, 5)}</span>
                       <span>{booking.payment_method} · {booking.currency}</span>
                     </div>
                     <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/[.08] pt-3">
@@ -391,19 +654,21 @@ export default function AdminPage() {
                       {booking.status === "Pending" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Confirm Payment</button>}
                       {booking.booking_type === "Open" && booking.status === "Confirmed" && !booking.session_status && <button type="button" disabled={busy === booking.id} onClick={() => startSession(booking.id)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">{busy === booking.id ? "Starting…" : "Start Deposit Session"}</button>}
                       {booking.session_status === "Active" && <button type="button" disabled={busy === booking.id} onClick={() => openSettlement(booking)} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Settle Session</button>}
-                      {booking.status !== "Cancelled" && booking.session_status !== "Active" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="min-h-12 rounded-xl border border-red-300/20 px-3 text-sm font-semibold text-red-200 disabled:opacity-40">Cancel</button>}
+                      {timeUpIds.has(booking.id) && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Completed")} className="min-h-12 flex-1 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-40">Complete booking</button>}
+                      {!["Cancelled", "Completed"].includes(booking.status) && booking.session_status !== "Active" && <button type="button" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="min-h-12 rounded-xl border border-red-300/20 px-3 text-sm font-semibold text-red-200 disabled:opacity-40">Cancel</button>}
                     </div>
                   </article>
                 ))}
               </div>
               <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[900px] text-left text-sm">
               <thead className="border-b border-white/10 bg-white/[.025] text-[10px] uppercase tracking-wider text-muted"><tr><th className="px-5 py-4">Customer</th><th className="px-5 py-4">Table / time</th><th className="px-5 py-4">Payment</th><th className="px-5 py-4">Amount</th><th className="px-5 py-4">Status / session</th><th className="px-5 py-4">Actions</th></tr></thead>
-              <tbody className="divide-y divide-white/[.06]">{bookings.map((booking) => <tr key={booking.id}>
+              <tbody className="divide-y divide-white/[.06]">{bookings.map((booking) => <tr key={booking.id} className={timeUpIds.has(booking.id) ? "bg-red-400/[.08]" : ""}>
                 <td className="px-5 py-4"><p className="font-semibold text-white">{booking.customer_name}</p><p className="mt-1 text-xs text-muted">{booking.customer_phone}</p></td>
                 <td className="px-5 py-4"><p className="font-semibold text-white">{booking.table_name}</p><p className="tabular-nums mt-1 text-xs text-muted">{booking.start_time.slice(0, 5)} · {booking.booking_type === "Open" ? "Open Table" : `${booking.duration_hours}h`}</p></td>
                 <td className="px-5 py-4 text-muted">{booking.payment_method} · {booking.currency}</td><td className="tabular-nums px-5 py-4 font-semibold text-white">{formatCurrency(booking.total_amount, booking.currency)}{booking.booking_type === "Open" && <p className="mt-1 text-xs font-normal text-muted">1-hour deposit</p>}</td>
                 <td className="px-5 py-4">
-                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
+                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${booking.status === "Confirmed" ? "bg-lime/10 text-lime" : booking.status === "Cancelled" ? "bg-red-400/10 text-red-300" : booking.status === "Completed" ? "bg-white/10 text-white/70" : "bg-amber-300/10 text-amber-200"}`}>{booking.status}</span>
+                  {timeUpIds.has(booking.id) && <p className="mt-2 text-xs font-extrabold text-red-200">TIME UP · {overdueDuration(clock - getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, booking.duration_hours))} overdue</p>}
                   {booking.booking_type === "Open" && booking.session_status === "Active" && <p className="tabular-nums mt-2 text-xs font-bold text-lime">ACTIVE OPEN TABLE · {elapsed(booking.session_started_at)} · {formatCurrency(booking.deposit_amount, booking.currency)} DEPOSIT PAID</p>}
                   {booking.booking_type === "Open" && booking.session_status === "Ended" && <p className="mt-2 text-xs text-muted">Ended · total <span className="tabular-nums">{formatCurrency(booking.final_total, booking.currency)}</span></p>}
                 </td>
@@ -411,7 +676,8 @@ export default function AdminPage() {
                   {booking.status === "Pending" && <button title="Confirm payment" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Confirmed")} className="grid h-8 w-8 place-items-center rounded-lg bg-lime/10 text-lime hover:bg-lime hover:text-ink disabled:opacity-40"><Check size={16} /></button>}
                   {booking.booking_type === "Open" && booking.status === "Confirmed" && !booking.session_status && <button title="Start Open Table session" disabled={busy === booking.id} onClick={() => startSession(booking.id)} className="rounded-lg bg-lime/10 px-3 py-2 text-xs font-bold text-lime hover:bg-lime hover:text-ink disabled:opacity-40">Start Session</button>}
                   {booking.session_status === "Active" && <button title="End session and set final total" disabled={busy === booking.id} onClick={() => openSettlement(booking)} className="rounded-lg bg-lime px-3 py-2 text-xs font-bold text-ink hover:bg-white disabled:opacity-40">End Session & Set Final Total</button>}
-                  {booking.status !== "Cancelled" && booking.session_status !== "Active" && <button title="Cancel booking" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="grid h-8 w-8 place-items-center rounded-lg bg-red-400/10 text-red-300 hover:bg-red-400 hover:text-white disabled:opacity-40"><X size={16} /></button>}
+                  {timeUpIds.has(booking.id) && <button title="Complete booking" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Completed")} className="rounded-lg bg-lime px-3 py-2 text-xs font-bold text-ink hover:bg-white disabled:opacity-40">Complete</button>}
+                  {!["Cancelled", "Completed"].includes(booking.status) && booking.session_status !== "Active" && <button title="Cancel booking" disabled={busy === booking.id} onClick={() => updateBooking(booking.id, "Cancelled")} className="grid h-8 w-8 place-items-center rounded-lg bg-red-400/10 text-red-300 hover:bg-red-400 hover:text-white disabled:opacity-40"><X size={16} /></button>}
                 </div></td>
               </tr>)}</tbody>
             </table></div>

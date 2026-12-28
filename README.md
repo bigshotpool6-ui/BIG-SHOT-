@@ -24,6 +24,12 @@ Zaad and eDahab use separate editable USSD formats for each USD/SLSH combination
 The service-role key is only used by the server and must never be added to a `VITE_` variable. The browser uses the anon key for owner sign-in; API admin routes verify the access token and owner app-metadata role.
 During development, local API URLs in `VITE_API_URL` are routed through Vite's same-origin proxy. If the API uses a non-default port, set `API_PROXY_TARGET` (for example, `API_PROXY_TARGET=http://localhost:3002`) when starting Vite.
 
+## Owner app and background booking alerts
+
+The authenticated owner dashboard offers an install prompt for the BIG-SHOT owner web app. To enable push alerts after the browser is closed, apply the new `20261228` migrations in timestamp order, generate VAPID keys with `npx web-push generate-vapid-keys`, and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` on the API service. Keep the private key only in the API environment; the API exposes the public key to the authenticated owner dashboard.
+
+Restart the API, sign in to `/admin`, install the owner app, then click **Enable background alerts** and allow notifications. The always-running Express API checks confirmed timed bookings every 30 seconds and sends each overdue alert once per subscribed device. The API host must run continuously (not scale to zero); browser/OS notification settings and network connectivity must also allow push delivery.
+
 ## Commands
 
 - `npm run dev` — start client and API together

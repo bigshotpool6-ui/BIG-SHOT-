@@ -5,12 +5,13 @@ import rateLimit from "express-rate-limit";
 import { config } from "./config.js";
 import publicRoutes from "./routes/public.js";
 import adminRoutes from "./routes/admin.js";
+import { startTimeUpPushScheduler } from "./time-up-push.js";
 
 const app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(helmet());
-app.use(cors({ origin: config.clientOrigin.split(",").map((origin) => origin.trim()), methods: ["GET", "POST", "PATCH"], allowedHeaders: ["Content-Type", "Authorization"] }));
+app.use(cors({ origin: config.clientOrigin.split(",").map((origin) => origin.trim()), methods: ["GET", "POST", "PATCH", "DELETE"], allowedHeaders: ["Content-Type", "Authorization"] }));
 app.use(express.json({ limit: "20kb" }));
 app.use("/api", rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: "draft-7", legacyHeaders: false }));
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
@@ -25,4 +26,5 @@ app.use((error, _req, res, _next) => {
 
 app.listen(config.port, () => {
   console.log(`BIG-SHOT API listening on port ${config.port}`);
+  startTimeUpPushScheduler();
 });

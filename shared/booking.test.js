@@ -36,12 +36,15 @@ test("availability considers only active bookings on the selected table", () => 
 test("open bookings block later times and active sessions block every slot", () => {
   const bookings = [
     { table_id: "one", start_time: "10:00:00", duration_hours: 1, booking_type: "Open", status: "Confirmed" },
+    { table_id: "one", start_time: "18:00:00", duration_hours: 2, booking_type: "Fixed", status: "Confirmed" },
   ];
   assert.equal(bookingOverlaps(bookings, "one", "11:00", 1), true);
   assert.equal(bookingOverlaps(bookings, "one", "09:00", 1), false);
   assert.equal(bookingOverlaps([{ ...bookings[0], session_status: "Active" }], "one", "09:00", 1), true);
   assert.equal(bookingOverlaps([{ ...bookings[0], session_status: "Ended" }], "one", "12:00", 1), false);
   assert.equal(bookingOverlaps([{ table_id: "one", start_time: "11:00", duration_hours: 1, status: "Confirmed" }], "one", "10:00", 1, "Open"), true);
+  assert.equal(bookingOverlaps(bookings, "one", "19:00", 1, "Open"), true);
+  assert.equal(bookingOverlaps([{ ...bookings[1], status: "Completed" }], "one", "19:00", 1), false);
 });
 
 test("currency formatting distinguishes USD from Somaliland shillings", () => {

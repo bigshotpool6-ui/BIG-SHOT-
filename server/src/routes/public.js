@@ -101,6 +101,8 @@ router.post("/bookings", async (req, res, next) => {
     if (bookingOverlaps([...existing, ...activeSessions], booking.table_id, booking.start_time, booking.duration_hours, booking.booking_type)) {
       return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     }
+    const finalWindowError = validateBookingWindow(booking);
+    if (finalWindowError) return res.status(400).json({ error: finalWindowError });
     const { data, error } = await supabaseAdmin.from("bookings").insert({
       ...booking,
       total_amount: expectedTotal,

@@ -1,13 +1,14 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Phone, Smartphone } from "lucide-react";
 import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
+import { formatHargeisaDate, isHargeisaStartTimePast } from "../../../shared/time.js";
 
 const paymentOptions = [
   { id: "Zaad" },
   { id: "eDahab" },
 ];
 
-export default function BookingForm({ table, bookings, settings, bookingType, slot, onClose, onBooked }) {
+export default function BookingForm({ table, bookings, settings, bookingType, slot, now, onClose, onBooked }) {
   const [form, setForm] = useState({
     customer_name: "",
     customer_phone: "",
@@ -18,6 +19,10 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const duration = bookingType === "Open" ? 1 : slot.duration;
+  const startTimeIsPast = isHargeisaStartTimePast(slot.date, slot.time, now);
+  const unavailableMessage = startTimeIsPast
+    ? "This start time has already passed in Hargeisa time."
+    : "This table is already booked for the selected time slot.";
   const rate = form.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
   const total = useMemo(() => Number(rate || 0) * duration, [rate, duration]);
   const merchantPrefix = form.payment_method === "Zaad" ? "zaad" : "edahab";
@@ -30,6 +35,7 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
   });
   const isAvailable = !table.walk_in_occupied &&
     table.status === "Available" &&
+    !startTimeIsPast &&
     (bookingType === "Open" || timeToMinutes(slot.time) + duration * 60 <= 24 * 60) &&
     !bookingOverlaps(bookings, table.id, slot.time, duration, bookingType);
   const ussdHref = dialDetails?.href || null;
@@ -43,7 +49,7 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
     setError("");
     if (!formRef.current?.reportValidity()) return false;
     if (!isAvailable) {
-      setError("This table is already booked for the selected time slot.");
+      setError(unavailableMessage);
       return false;
     }
     if (!merchantNumber) {
@@ -73,7 +79,11 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
     event.preventDefault();
     setError("");
     if (!isAvailable) {
-      setError("This table is already booked for the selected time slot.");
+      setError(unavailableMessage);
+      return;
+    }
+    if (isHargeisaStartTimePast(slot.date, slot.time)) {
+      setError("This start time has already passed in Hargeisa time.");
       return;
     }
     if (!merchantNumber) {
@@ -121,7 +131,7 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
               <div>
                 <p className="font-semibold text-white">{table.name}</p>
                 <p className="mt-1 text-xs leading-5 text-muted md:text-sm">
-                  {new Date(`${slot.date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+                  {formatHargeisaDate(slot.date, { weekday: "short", month: "short", day: "numeric" })}
                   <span className="mx-2 text-white/20">·</span><span className="tabular-nums">{slot.time}</span>
                   <span className="mx-2 text-white/20">·</span>
                   {bookingType === "Open" ? "Open Table · no fixed end" : `${duration} ${duration === 1 ? "hour" : "hours"}`}
@@ -174,7 +184,7 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
             <p className="text-xs font-semibold text-white">{form.payment_method} · {form.currency} <span className="font-normal text-muted">· Merchant {merchantNumber || "not configured"}</span></p>
             <p className="mt-1 text-[11px] leading-4 text-muted">Review the amount in your phone dialer, then return here to submit for hall confirmation.</p>
           </div>
-          {!isAvailable && <p className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">This table is already booked for the selected time slot.</p>}
+          {!isAvailable && <p className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">{unavailableMessage}</p>}
           {error && <p role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">{error}</p>}
           <div className="hidden space-y-3 md:order-7 md:block">
             <button type="button" disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} onClick={startPayment} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-5 py-4 font-bold text-ink transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50">

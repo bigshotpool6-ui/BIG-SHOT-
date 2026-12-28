@@ -3,10 +3,35 @@ import assert from "node:assert/strict";
 import { validateBookingWindow } from "./booking-time.js";
 
 test("booking window validation enforces valid dates and a same-day end time", () => {
-  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "21:00", duration_hours: 3 }), null);
-  assert.equal(validateBookingWindow({ booking_date: "not-a-date", start_time: "10:00", duration_hours: 1 }), "A valid booking date is required.");
-  assert.equal(validateBookingWindow({ booking_date: "2026-02-31", start_time: "10:00", duration_hours: 1 }), "A valid booking date is required.");
-  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "23:00", duration_hours: 2 }), "The booking must end by midnight.");
-  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "23:00", duration_hours: 1, booking_type: "Open" }), null);
-  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "10:00", duration_hours: 2, booking_type: "Open" }), "Open Table bookings require a 1-hour deposit.");
+  const now = Date.parse("2026-12-02T07:00:00Z");
+  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "21:00", duration_hours: 3 }, now), null);
+  assert.equal(validateBookingWindow({ booking_date: "not-a-date", start_time: "10:00", duration_hours: 1 }, now), "A valid booking date is required.");
+  assert.equal(validateBookingWindow({ booking_date: "2026-02-31", start_time: "10:00", duration_hours: 1 }, now), "A valid booking date is required.");
+  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "23:00", duration_hours: 2 }, now), "The booking must end by midnight.");
+  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "23:00", duration_hours: 1, booking_type: "Open" }, now), null);
+  assert.equal(validateBookingWindow({ booking_date: "2026-12-02", start_time: "10:00", duration_hours: 2, booking_type: "Open" }, now), "Open Table bookings require a 1-hour deposit.");
+});
+
+test("booking validation allows the current Hargeisa minute and rejects past starts", () => {
+  const now = Date.parse("2026-12-02T07:22:45Z");
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-02",
+    start_time: "10:22",
+    duration_hours: 1,
+  }, now), null);
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-02",
+    start_time: "10:21",
+    duration_hours: 1,
+  }, now), "The booking start time must be now or in the future in Hargeisa time.");
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-01",
+    start_time: "10:22",
+    duration_hours: 1,
+  }, now), "The booking start time must be now or in the future in Hargeisa time.");
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-02",
+    start_time: "10:22:30",
+    duration_hours: 1,
+  }, now), "A valid start time is required.");
 });

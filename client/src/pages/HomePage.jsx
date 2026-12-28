@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUpRight, CircleCheck, CircleDot, Clock3, ShieldCheck } from "lucide-react";
 import { apiRequest } from "../lib/api.js";
 import { BOOKING_CONFLICT_MESSAGE, bookingOverlaps, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
+import {
+  formatHargeisaTime,
+  getHargeisaDateTime,
+  getUpcomingHargeisaHourSlots,
+  isHargeisaStartTimePast,
+} from "../../../shared/time.js";
 import BookingForm from "../components/BookingForm.jsx";
 import TopBar from "../components/TopBar.jsx";
-
-function localDateString(date = new Date()) {
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
-}
 
 export default function HomePage() {
   const [tables, setTables] = useState([]);
@@ -18,10 +19,14 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [date, setDate] = useState(localDateString());
-  const [time, setTime] = useState("10:00");
+  const [clock, setClock] = useState(Date.now);
+  const [date, setDate] = useState(() => getHargeisaDateTime().date);
+  const [time, setTime] = useState(() => getHargeisaDateTime().time);
   const [duration, setDuration] = useState(1);
   const [bookingType, setBookingType] = useState("Fixed");
+  const hargeisaNow = getHargeisaDateTime(clock);
+  const startTimeIsPast = isHargeisaStartTimePast(date, time, clock);
+  const upcomingSlots = getUpcomingHargeisaHourSlots(clock);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -49,6 +54,11 @@ export default function HomePage() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   function retryAvailability() {
     setLoading(true);
     refresh();
@@ -57,11 +67,15 @@ export default function HomePage() {
   const availableCount = useMemo(() => tables.filter((table) =>
     table.status === "Available" &&
     !table.walk_in_occupied &&
+    !startTimeIsPast &&
     (bookingType === "Open" || timeToMinutes(time) + duration * 60 <= 24 * 60) &&
     !bookingOverlaps(bookings, table.id, time, bookingType === "Open" ? 1 : duration, bookingType)
-  ).length, [tables, bookings, time, duration, bookingType]);
+  ).length, [tables, bookings, time, duration, bookingType, startTimeIsPast]);
 
   async function createBooking(booking) {
+    if (isHargeisaStartTimePast(booking.booking_date, booking.start_time)) {
+      throw new Error("The selected start time has already passed in Hargeisa time.");
+    }
     const [tableResult, availability, settingsResult] = await Promise.all([
       apiRequest("/api/tables"),
       apiRequest(`/api/availability?booking_date=${encodeURIComponent(booking.booking_date)}`),
@@ -80,6 +94,9 @@ export default function HomePage() {
     const currentTotal = Number((Number(rate) * booking.duration_hours).toFixed(2));
     if (Number(booking.total_amount.toFixed(2)) !== currentTotal) {
       throw new Error("The price changed. Please review the updated total and try again.");
+    }
+    if (isHargeisaStartTimePast(booking.booking_date, booking.start_time)) {
+      throw new Error("The selected start time has already passed in Hargeisa time.");
     }
     await apiRequest("/api/bookings", { method: "POST", body: JSON.stringify(booking) });
     setSelected(null);
@@ -112,12 +129,29 @@ export default function HomePage() {
             <p className="mt-2 max-w-[65ch] text-sm leading-6 text-muted">Choose your time to see live availability.</p>
           </div>
           <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-white/[.08] bg-panel/80 p-3 md:grid-cols-4 md:gap-3 md:p-5">
-            <label className="field-label">Date<input type="date" value={date} min={new Date().toLocaleDateString("en-CA")} onChange={(event) => setDate(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
-            <label className="field-label">Start<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
+            <label className="field-label">Date (Hargeisa)<input type="date" value={date} min={hargeisaNow.date} onChange={(event) => setDate(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
+            <label className="field-label">Start time (UTC+3)<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
             <label className="field-label">Booking<select value={bookingType} onChange={(event) => setBookingType(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs"><option value="Fixed">Fixed time</option><option value="Open">Open Table</option></select></label>
             {bookingType === "Fixed"
               ? <label className="field-label">Hours<select value={duration} onChange={(event) => setDuration(Number(event.target.value))} className="field mt-1 min-w-0 px-2 py-2 text-xs">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>
               : <p className="self-end pb-2 text-xs text-muted">1-hour deposit · no fixed end time</p>}
+            <div className="col-span-2 flex flex-wrap items-center gap-2 md:col-span-4">
+              <p className="mr-auto text-xs text-muted">Hargeisa time <time className="ml-1 font-bold tabular-nums text-white">{formatHargeisaTime(clock, { seconds: true })}</time></p>
+              <button type="button" onClick={() => {
+                const current = Date.now();
+                const currentHargeisa = getHargeisaDateTime(current);
+                setClock(current);
+                setDate(currentHargeisa.date);
+                setTime(currentHargeisa.time);
+              }} className="min-h-9 rounded-lg border border-lime/30 bg-lime/10 px-3 text-xs font-bold text-lime hover:bg-lime hover:text-ink">Start now · {hargeisaNow.time}</button>
+              <span className="basis-full text-[10px] font-bold uppercase tracking-wider text-muted">Upcoming hourly starts</span>
+              {upcomingSlots.map((slot) => <button key={`${slot.date}-${slot.time}`} type="button" onClick={() => {
+                setDate(slot.date);
+                setTime(slot.time);
+              }} className="min-h-9 rounded-lg border border-white/10 px-3 text-xs font-semibold text-muted hover:border-white/30 hover:text-white">
+                {slot.time}{slot.date !== hargeisaNow.date ? ` · ${slot.date.slice(5)}` : ""}
+              </button>)}
+            </div>
           </div>
         </div>
         <div className="mb-5 flex items-center justify-between border-b border-white/[.08] pb-4">
@@ -151,9 +185,10 @@ export default function HomePage() {
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {tables.map((table, index) => {
               const isAvailable = table.status === "Available" && !table.walk_in_occupied &&
+                !startTimeIsPast &&
                 (bookingType === "Open" || timeToMinutes(time) + duration * 60 <= 24 * 60) &&
                 !bookingOverlaps(bookings, table.id, time, bookingType === "Open" ? 1 : duration, bookingType);
-              const reason = table.walk_in_occupied ? "Occupied for walk-in" : table.status === "Maintenance" ? "Under maintenance" : "Booked for this time";
+              const reason = startTimeIsPast ? "Start time has passed" : table.walk_in_occupied ? "Occupied for walk-in" : table.status === "Maintenance" ? "Under maintenance" : "Booked for this time";
               return (
                 <article key={table.id} className={`table-card group relative flex min-h-56 flex-col overflow-hidden rounded-2xl border p-5 transition duration-200 md:p-6 ${isAvailable ? "border-white/[.08] bg-panel hover:-translate-y-1 hover:border-lime/40 hover:bg-[#1d211b]" : "border-white/[.06] bg-panel/60"}`} style={{ animationDelay: `${index * 45}ms` }}>
                   <div className="mb-7 flex items-center justify-between gap-2">
@@ -188,8 +223,8 @@ export default function HomePage() {
           <p className="flex items-center gap-2 text-xs text-muted"><CircleCheck size={15} className="text-lime" /> Live availability checks</p>
         </div>
       </section>
-      <footer className="border-t border-white/10 px-5 py-6 text-center text-xs text-muted sm:px-10">© {new Date().getFullYear()} BIG-SHOT Pool Hall. Rack ’em up.</footer>
-      {selected && settings && <BookingForm table={selected} bookings={bookings} settings={settings} bookingType={bookingType} slot={{ date, time, duration }} onClose={() => setSelected(null)} onBooked={createBooking} />}
+      <footer className="border-t border-white/10 px-5 py-6 text-center text-xs text-muted sm:px-10">© {hargeisaNow.year} BIG-SHOT Pool Hall. Rack ’em up.</footer>
+      {selected && settings && <BookingForm table={selected} bookings={bookings} settings={settings} bookingType={bookingType} slot={{ date, time, duration }} now={clock} onClose={() => setSelected(null)} onBooked={createBooking} />}
     </main>
   );
 }
