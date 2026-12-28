@@ -66,8 +66,26 @@ test("currency and provider have independent safe USSD formats with standard fal
     amount: 12500,
   });
   assert.deepEqual(details, {
-    dialCode: "*881*12500.00*252611234567#",
-    href: "tel:*881*12500.00*252611234567%23",
+    dialCode: "*881*12500*252611234567#",
+    href: "tel:*881*12500*252611234567%23",
   });
+  assert.equal(buildPaymentDialDetails({}, {
+    provider: "Zaad",
+    currency: "USD",
+    merchant: "252611234567",
+    amount: 2.5,
+  }).dialCode, "*880*252611234567*2*5#");
+  assert.equal(buildPaymentDialDetails({}, {
+    provider: "Zaad",
+    currency: "USD",
+    merchant: "252611234567",
+    amount: 2,
+  }).dialCode, "*880*252611234567*2#");
+  assert.equal(buildPaymentDialDetails({}, {
+    provider: "Zaad",
+    currency: "USD",
+    merchant: "252611234567",
+    amount: 2.05,
+  }).dialCode, "*880*252611234567*2*05#");
   assert.equal(getUssdFormat({ edahab_ussd_format_usd: "invalid" }, "eDahab", "USD"), DEFAULT_USSD_FORMATS.edahab_ussd_format_usd);
 });

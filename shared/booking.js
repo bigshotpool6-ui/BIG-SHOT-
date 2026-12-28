@@ -54,6 +54,12 @@ export function getUssdFormat(settings, provider, currency) {
   return isValidUssdFormat(configured) ? configured : DEFAULT_USSD_FORMATS[key] || null;
 }
 
+function formatUssdAmount(amount) {
+  const [whole, fraction] = amount.toFixed(2).split(".");
+  const significantFraction = fraction.replace(/0+$/, "");
+  return significantFraction ? `${whole}*${significantFraction}` : whole;
+}
+
 export function buildPaymentDialDetails(settings, { provider, currency, merchant, amount }) {
   const template = getUssdFormat(settings, provider, currency);
   const merchantDigits = String(merchant ?? "").replace(/\D/g, "");
@@ -61,7 +67,7 @@ export function buildPaymentDialDetails(settings, { provider, currency, merchant
   if (!template || !merchantDigits || !Number.isFinite(numericAmount) || numericAmount < 0) return null;
   const dialCode = template
     .replace("{merchant}", merchantDigits)
-    .replace("{amount}", numericAmount.toFixed(2));
+    .replace("{amount}", formatUssdAmount(numericAmount));
   return {
     dialCode,
     href: `tel:${dialCode.replaceAll("#", "%23")}`,
