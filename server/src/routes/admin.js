@@ -482,7 +482,7 @@ router.get("/revenue", async (req, res, next) => {
           .eq("payment_method", "Cash")
           .in("status", ["Confirmed", "Completed"]),
         supabaseAdmin.from("pool_sessions")
-          .select("id, currency, payment_method, total_amount, started_at, ended_at, status")
+            .select("id, currency, payment_method, total_amount, deposit_amount, started_at, ended_at, status")
           .eq("payment_method", "Cash")
           .in("status", ["Active", "Ended"]),
         supabaseAdmin.from("completed_bookings")
@@ -509,7 +509,7 @@ router.get("/revenue", async (req, res, next) => {
         addRow(booking.session_ended_at || booking.created_at, booking.currency, amount);
       }
       for (const session of poolResult.data || []) {
-        addRow(session.ended_at || session.started_at, session.currency, session.total_amount);
+        addRow(session.ended_at || session.started_at, session.currency, session.total_amount ?? session.deposit_amount);
       }
       for (const booking of completedResult.data || []) {
         addRow(booking.completed_at, booking.currency, booking.total_amount);
@@ -533,10 +533,8 @@ router.get("/revenue", async (req, res, next) => {
         .in("status", ["Completed", "Confirmed"])
         .or(`booking_date.eq.${date}`),
       supabaseAdmin.from("pool_sessions")
-        .select("currency, payment_method, total_amount")
-        .eq("status", "Ended")
-        .gte("ended_at", dayStart)
-        .lt("ended_at", dayEnd),
+        .select("currency, payment_method, total_amount, deposit_amount, ended_at")
+        .in("status", ["Active", "Ended"]),
     ]);
     if (completedBookings.error) throw completedBookings.error;
     if (walkIns.error) throw walkIns.error;
@@ -550,7 +548,9 @@ router.get("/revenue", async (req, res, next) => {
       summary[booking.currency][booking.payment_method] += Number(amount);
     }
     for (const walkIn of walkIns.data) {
-      summary[walkIn.currency][walkIn.payment_method] += Number(walkIn.total_amount || 0);
+      const collectedAt = walkIn.ended_at ? new Date(walkIn.ended_at).getTime() : Date.now();
+      if (collectedAt < new Date(dayStart).getTime() || collectedAt >= new Date(dayEnd).getTime()) continue;
+      summary[walkIn.currency][walkIn.payment_method] += Number(walkIn.total_amount ?? walkIn.deposit_amount ?? 0);
     }
     res.json({ summary });
   } catch (error) { next(error); }
