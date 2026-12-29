@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, BellOff, Check, CircleDollarSign, LogOut, RefreshCw, Shield, Volume2, VolumeX, X } from "lucide-react";
+import { Bell, BellOff, Check, ChevronDown, CircleDollarSign, LogOut, RefreshCw, Shield, Volume2, VolumeX, X } from "lucide-react";
 import TopBar from "../components/TopBar.jsx";
 import { apiRequest } from "../lib/api.js";
 import { clearDeferredInstallPrompt, getDeferredInstallPrompt } from "../lib/pwa-install.js";
@@ -66,6 +66,9 @@ export default function AdminPage() {
   const [bookings, setBookings] = useState([]);
   const [monitoredBookings, setMonitoredBookings] = useState([]);
   const [tables, setTables] = useState([]);
+  const [activeSessions, setActiveSessions] = useState([]);
+  const [revenueSummary, setRevenueSummary] = useState(null);
+  const [pricingOpen, setPricingOpen] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
   const [settings, setSettings] = useState(null);
@@ -85,6 +88,7 @@ export default function AdminPage() {
   const [settlingBooking, setSettlingBooking] = useState(null);
   const [finalTotal, setFinalTotal] = useState("");
   const [settlementError, setSettlementError] = useState("");
+  const [transferSession, setTransferSession] = useState(null);
   const audioContextRef = useRef(null);
 
   useEffect(() => {
@@ -134,16 +138,20 @@ export default function AdminPage() {
     try {
       const params = new URLSearchParams({ date });
       if (statusFilter !== "All") params.set("status", statusFilter);
-      const [bookingResult, monitorResult, tableResult, settingsResult] = await Promise.all([
+      const [bookingResult, monitorResult, tableResult, settingsResult, activeResult, revenueResult] = await Promise.all([
         apiRequest(`/api/admin/bookings?${params}`, { token: session.access_token }),
         apiRequest("/api/admin/bookings/monitor", { token: session.access_token }),
         apiRequest("/api/admin/tables", { token: session.access_token }),
         apiRequest("/api/admin/settings", { token: session.access_token }),
+        apiRequest("/api/admin/active-sessions", { token: session.access_token }),
+        apiRequest(`/api/admin/revenue?date=${encodeURIComponent(dateToday())}`, { token: session.access_token }),
       ]);
       setBookings(bookingResult.bookings);
       setMonitoredBookings(monitorResult.bookings);
       setTables(tableResult.tables);
       setSettings(settingsResult.settings);
+      setActiveSessions(activeResult.sessions);
+      setRevenueSummary(revenueResult.summary);
       setSettingsDraft({
         ...settingsResult.settings,
         hourly_rate_usd: String(settingsResult.settings.hourly_rate_usd),
@@ -174,8 +182,14 @@ export default function AdminPage() {
     let active = true;
     const monitor = async () => {
       try {
-        const result = await apiRequest("/api/admin/bookings/monitor", { token: session.access_token });
-        if (active) setMonitoredBookings(result.bookings);
+        const [monitorResult, activeResult] = await Promise.all([
+          apiRequest("/api/admin/bookings/monitor", { token: session.access_token }),
+          apiRequest("/api/admin/active-sessions", { token: session.access_token }),
+        ]);
+        if (active) {
+          setMonitoredBookings(monitorResult.bookings);
+          setActiveSessions(activeResult.sessions);
+        }
       } catch (reason) {
         if (active) setError(reason instanceof TypeError || reason.message === "Failed to fetch"
           ? "The owner dashboard service couldn't be reached."
@@ -333,6 +347,43 @@ export default function AdminPage() {
     } finally {
       setBusy("");
     }
+
+    async function extendSession(active, minutes) {
+      setBusy(active.id);
+      setError("");
+      try {
+        await apiRequest(`/api/admin/active-sessions/${active.session_type}/${active.id}/extend`, {
+          method: "POST",
+          token: session.access_token,
+          body: JSON.stringify({ minutes }),
+        });
+        await loadData();
+      } catch (reason) {
+        setError(reason.message);
+      } finally {
+        setBusy("");
+      }
+    }
+
+    async function transferActiveSession(event) {
+      event.preventDefault();
+      if (!transferSession?.table_id) return;
+      setBusy(transferSession.id);
+      setError("");
+      try {
+        await apiRequest(`/api/admin/active-sessions/${transferSession.session_type}/${transferSession.id}/transfer`, {
+          method: "POST",
+          token: session.access_token,
+          body: JSON.stringify({ table_id: transferSession.table_id }),
+        });
+        await loadData();
+        setTransferSession(null);
+      } catch (reason) {
+        setError(reason.message);
+      } finally {
+        setBusy("");
+      }
+    }
   }
 
   function openSettlement(booking) {
@@ -481,7 +532,7 @@ export default function AdminPage() {
   );
 
   const pendingCount = bookings.filter((booking) => booking.status === "Pending").length;
-  const activeSessions = bookings.filter((booking) => booking.booking_type === "Open" && booking.session_status === "Active");
+  const openActiveSessions = bookings.filter((booking) => booking.booking_type === "Open" && booking.session_status === "Active");
   function elapsed(startedAt) {
     const elapsedMinutes = Math.max(0, Math.floor((clock - new Date(startedAt).getTime()) / 60000));
     const hours = Math.floor(elapsedMinutes / 60);
@@ -536,11 +587,59 @@ export default function AdminPage() {
         <div className="mb-10 grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">TOTAL TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-white">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : tables.length}<span className="ml-2 text-sm font-normal text-muted">in hall</span></p></div>
           <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">PENDING PAYMENTS</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : pendingCount}<span className="ml-2 text-sm font-normal text-muted">to review</span></p></div>
-          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">ACTIVE OPEN TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : activeSessions.length}<span className="ml-2 text-sm font-normal text-muted">in play</span></p></div>
+          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">ACTIVE OPEN TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : openActiveSessions.length}<span className="ml-2 text-sm font-normal text-muted">in play</span></p></div>
         </div>
         <section className="mb-10">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">HALL SETTINGS</p><h2 className="font-display text-3xl font-bold text-white">Pricing & payments</h2><p className="mt-1 text-sm text-muted">Rates and merchant numbers apply to every table.</p></div></div>
-          {settingsDraft ? <form onSubmit={saveSettings} onChange={() => setSettingsSaved(false)} className="mb-8 min-w-0 rounded-2xl border border-white/[.08] bg-panel p-4 md:p-8">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+            <div><p className="eyebrow mb-2">LIVE FLOOR</p><h2 className="font-display text-3xl font-bold text-white">Tables in Play</h2></div>
+            <p className="text-xs text-muted">Timed, Open Table, and walk-in sessions refresh automatically.</p>
+          </div>
+          {activeSessions.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {activeSessions.map((active) => {
+              const started = new Date(active.started_at).getTime();
+              const elapsedMinutes = Math.max(0, Math.floor((clock - started) / 60000));
+              const remainingMinutes = active.duration_minutes === null ? null : Math.max(0, active.duration_minutes - elapsedMinutes);
+              return <article key={`${active.session_type}-${active.id}`} className="rounded-2xl border border-lime/20 bg-panel p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div><p className="font-semibold text-white">{active.table_name}</p><p className="mt-1 text-xs text-muted">{active.session_type === "WalkIn" ? "Walk-in" : active.customer_name}</p></div>
+                  <span className="rounded-full bg-lime/10 px-2.5 py-1 text-[10px] font-bold text-lime">{active.session_type}</span>
+                </div>
+                <p className="tabular-nums mt-3 text-sm font-bold text-white">
+                  {remainingMinutes === null ? `${Math.floor(elapsedMinutes / 60)}h ${String(elapsedMinutes % 60).padStart(2, "0")}m elapsed` : `${Math.floor(remainingMinutes / 60)}h ${String(remainingMinutes % 60).padStart(2, "0")}m remaining`}
+                </p>
+                <p className="mt-1 text-xs text-muted">{active.payment_method} · {active.currency} · {formatCurrency(active.amount, active.currency)}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {active.duration_minutes !== null && <>
+                    <button type="button" disabled={busy === active.id} onClick={() => extendSession(active, 60)} className="rounded-lg border border-white/10 px-2.5 py-2 text-xs font-bold text-white hover:border-lime hover:text-lime disabled:opacity-40">+1h</button>
+                  </>}
+                  <button type="button" disabled={busy === active.id} onClick={() => setTransferSession({ ...active, source_table_id: active.table_id, table_id: "" })} className="rounded-lg border border-white/10 px-2.5 py-2 text-xs font-bold text-white hover:border-lime hover:text-lime disabled:opacity-40">Transfer / Swap</button>
+                </div>
+              </article>;
+            })}
+          </div> : <div className="rounded-2xl border border-white/[.08] bg-panel px-5 py-8 text-center text-sm text-muted">No tables are currently in play.</div>}
+        </section>
+        <section className="mb-10 rounded-2xl border border-white/[.08] bg-panel p-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div><p className="eyebrow mb-2">SHIFT / DAILY REVENUE</p><h2 className="font-display text-2xl font-bold text-white">Collected today</h2></div>
+            <p className="text-xs text-muted">{dateToday()} · Hargeisa</p>
+          </div>
+          {revenueSummary ? <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {["USD", "SLSH"].map((currency) => <div key={currency} className="rounded-xl border border-white/[.08] bg-ink/40 p-4">
+              <p className="text-sm font-bold text-white">{currency}</p>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-xs text-muted">
+                {["Zaad", "eDahab", "Cash"].map((method) => <div key={method}><p>{method}</p><p className="tabular-nums mt-1 font-bold text-white">{formatCurrency(revenueSummary[currency][method], currency)}</p></div>)}
+              </div>
+            </div>)}
+          </div> : <p className="mt-4 text-sm text-muted">Revenue summary could not be loaded.</p>}
+        </section>
+        <section className="mb-10">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+            <div><p className="eyebrow mb-2">HALL SETTINGS</p><h2 className="font-display text-3xl font-bold text-white">Pricing & payments</h2><p className="mt-1 text-sm text-muted">Rates and merchant numbers apply to every table.</p></div>
+            <button type="button" aria-expanded={pricingOpen} onClick={() => setPricingOpen((open) => !open)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 px-4 text-sm font-bold text-white transition hover:border-lime/40 hover:text-lime">
+              Pricing & Payments Settings <ChevronDown size={16} className={`transition-transform ${pricingOpen ? "rotate-180" : ""}`} />
+            </button>
+          </div>
+          {pricingOpen && settingsDraft ? <form onSubmit={saveSettings} onChange={() => setSettingsSaved(false)} className="mb-8 min-w-0 rounded-2xl border border-white/[.08] bg-panel p-4 md:p-8">
             <div className="grid gap-5 md:grid-cols-2">
               <div className="min-w-0 space-y-4 rounded-2xl border border-white/[.08] bg-ink/40 p-4 md:border-0 md:bg-transparent md:p-0">
                 <h3 className="font-semibold text-white">Hourly rates</h3>
@@ -589,13 +688,13 @@ export default function AdminPage() {
               {settingsSaved && <p role="status" className="mb-2 rounded-lg bg-lime/10 px-3 py-2 text-sm font-semibold text-lime">Rates and payment settings saved.</p>}
               <button disabled={busy === "settings"} className="min-h-12 w-full rounded-xl bg-lime px-5 py-3 text-sm font-bold text-ink transition hover:bg-white disabled:opacity-50 md:min-h-0 md:w-auto">{busy === "settings" ? "Saving…" : "Save Rates & Payment Settings"}</button>
             </div>
-          </form> : dataLoading ? <div role="status" aria-label="Loading hall settings" className="mb-8 animate-pulse rounded-2xl border border-white/[.08] bg-panel p-6 sm:p-8">
+          </form> : pricingOpen && dataLoading ? <div role="status" aria-label="Loading hall settings" className="mb-8 animate-pulse rounded-2xl border border-white/[.08] bg-panel p-6 sm:p-8">
             <span className="sr-only">Loading hall settings…</span>
             <div aria-hidden="true" className="grid gap-5 md:grid-cols-2">
               <div className="space-y-4"><div className="h-5 w-32 rounded bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /></div>
               <div className="space-y-4"><div className="h-5 w-48 rounded bg-white/[.06]" /><div className="grid grid-cols-2 gap-3"><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /><div className="h-11 rounded-xl bg-white/[.06]" /></div></div>
             </div>
-          </div> : dataLoadFailed ? <p className="mb-8 rounded-2xl border border-white/[.08] bg-panel p-6 text-sm text-muted">Hall settings could not be loaded. Use Refresh bookings to try again.</p> : null}
+          </div> : pricingOpen && dataLoadFailed ? <p className="mb-8 rounded-2xl border border-white/[.08] bg-panel p-6 text-sm text-muted">Hall settings could not be loaded. Use Refresh bookings to try again.</p> : null}
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow mb-2">YOUR FLOOR</p><h2 className="font-display text-3xl font-bold text-white">Tables</h2></div></div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {dataLoading ? Array.from({ length: 5 }, (_, index) => <div key={index} aria-hidden="true" className="min-h-40 animate-pulse rounded-2xl border border-white/[.06] bg-panel p-6"><div className="h-7 w-24 rounded bg-white/[.06]" /><div className="mt-5 h-4 w-28 rounded bg-white/[.06]" /><div className="mt-5 h-9 rounded-lg bg-white/[.06]" /><div className="mt-2 h-9 rounded-lg bg-white/[.06]" /></div>) : dataLoadFailed ? <p className="text-sm text-muted">Table details could not be loaded.</p> : tables.length ? tables.map((table) => {
@@ -705,6 +804,24 @@ export default function AdminPage() {
               <button type="button" disabled={busy === settlingBooking.id} onClick={() => setSettlingBooking(null)} className="min-h-12 rounded-xl border border-white/10 px-4 text-sm font-bold text-white disabled:opacity-40">Keep session open</button>
               <button type="submit" disabled={busy === settlingBooking.id} className="min-h-12 rounded-xl bg-lime px-4 text-sm font-bold text-ink disabled:opacity-50">{busy === settlingBooking.id ? "Saving…" : "Settle & Close"}</button>
             </div>
+          </form>
+        </section>
+      </div>}
+      {transferSession && <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/85 p-0 backdrop-blur-sm md:items-center md:p-5" onMouseDown={(event) => event.target === event.currentTarget && busy !== transferSession.id && setTransferSession(null)}>
+        <section role="dialog" aria-modal="true" aria-labelledby="transfer-title" className="w-full max-w-md rounded-t-3xl border border-white/10 bg-panel p-5 md:rounded-3xl md:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div><p className="eyebrow mb-2">TABLE TRANSFER / SWAP</p><h2 id="transfer-title" className="font-display text-3xl font-bold text-white">{transferSession.table_name}</h2></div>
+            <button type="button" onClick={() => setTransferSession(null)} className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 text-muted hover:text-white" aria-label="Close transfer">×</button>
+          </div>
+          <form onSubmit={transferActiveSession} className="mt-5 space-y-4">
+            <label className="field-label">Destination table
+              <select required value={transferSession.table_id} onChange={(event) => setTransferSession((current) => ({ ...current, table_id: event.target.value }))} className="field mt-1">
+                <option value="">Choose an available table</option>
+                {tables.filter((table) => table.id !== transferSession.source_table_id && table.status === "Available" && !table.walk_in_occupied).map((table) => <option key={table.id} value={table.id}>{table.name}</option>)}
+              </select>
+            </label>
+            <p className="text-xs leading-5 text-muted">The timer, elapsed time, and payment state stay with the session.</p>
+            <button type="submit" disabled={busy === transferSession.id || !transferSession.table_id} className="min-h-12 w-full rounded-xl bg-lime px-4 text-sm font-bold text-ink disabled:opacity-50">{busy === transferSession.id ? "Transferring…" : "Transfer session"}</button>
           </form>
         </section>
       </div>}

@@ -19,6 +19,76 @@ router.get("/tables", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.get("/active-sessions", async (_req, res, next) => {
+  try {
+    const [fixed, open, walkIns] = await Promise.all([
+      supabaseAdmin.from("bookings")
+        .select("id, table_id, customer_name, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status, session_started_at, session_status, tables(name)")
+        .eq("status", "Confirmed")
+        .eq("booking_type", "Fixed"),
+      supabaseAdmin.from("bookings")
+        .select("id, table_id, customer_name, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status, session_started_at, session_status, tables(name)")
+        .eq("status", "Confirmed")
+        .eq("booking_type", "Open")
+        .eq("session_status", "Active"),
+      supabaseAdmin.from("pool_sessions")
+        .select("id, table_id, duration_minutes, started_at, ended_at, status, currency, payment_method, total_amount, deposit_amount, tables(name)")
+        .eq("status", "Active"),
+    ]);
+    const error = fixed.error || open.error || walkIns.error;
+    if (error) throw error;
+    const now = Date.now();
+    const sessions = [
+      ...fixed.data
+        .filter((booking) => {
+          const start = getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, 0);
+          const end = getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, booking.duration_hours);
+          return start <= now && end > now;
+        })
+        .map(({ tables: table, ...booking }) => ({
+          id: booking.id,
+          table_id: booking.table_id,
+          table_name: table?.name || "Unknown table",
+          session_type: "Timed",
+          customer_name: booking.customer_name,
+          started_at: getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, 0),
+          duration_minutes: booking.duration_hours * 60,
+          currency: booking.currency,
+          payment_method: booking.payment_method,
+          amount: booking.total_amount,
+          status: "Active",
+        })),
+      ...open.data.map(({ tables: table, ...booking }) => ({
+        id: booking.id,
+        table_id: booking.table_id,
+        table_name: table?.name || "Unknown table",
+        session_type: "Open",
+        customer_name: booking.customer_name,
+        started_at: booking.session_started_at,
+        duration_minutes: null,
+        currency: booking.currency,
+        payment_method: booking.payment_method,
+        amount: booking.deposit_amount,
+        status: "Active",
+      })),
+      ...walkIns.data.map(({ tables: table, ...session }) => ({
+        id: session.id,
+        table_id: session.table_id,
+        table_name: table?.name || "Unknown table",
+        session_type: "WalkIn",
+        customer_name: "Walk-in",
+        started_at: session.started_at,
+        duration_minutes: session.duration_minutes,
+        currency: session.currency,
+        payment_method: session.payment_method,
+        amount: session.total_amount,
+        status: "Active",
+      })),
+    ];
+    res.json({ sessions });
+  } catch (error) { next(error); }
+});
+
 router.get("/settings", async (_req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin.from("hall_settings")
@@ -110,6 +180,42 @@ router.patch("/tables/:id", async (req, res, next) => {
   }).strict().refine((value) => Object.keys(value).length > 0, "Provide at least one table field to update.").safeParse(req.body);
   if (!id.success || !changes.success) return res.status(400).json({ error: changes.error?.issues[0]?.message || "Invalid table update." });
   try {
+    const { data: current, error: currentError } = await supabaseAdmin
+      .from("tables").select("id, status, walk_in_occupied").eq("id", id.data).single();
+    if (currentError?.code === "PGRST116") return res.status(404).json({ error: "The selected table was not found." });
+    if (currentError) throw currentError;
+
+    if (changes.data.walk_in_occupied === true && !current.walk_in_occupied) {
+      const { data: settings, error: settingsError } = await supabaseAdmin
+        .from("hall_settings").select("hourly_rate_usd").eq("id", true).single();
+      if (settingsError) throw settingsError;
+      const { error: sessionError } = await supabaseAdmin.from("pool_sessions").insert({
+        table_id: id.data,
+        session_type: "WalkIn",
+        customer_name: "Walk-in",
+        currency: "USD",
+        payment_method: "Cash",
+        duration_minutes: 60,
+        total_amount: settings.hourly_rate_usd,
+        deposit_amount: settings.hourly_rate_usd,
+      });
+      if (sessionError) throw sessionError;
+    }
+
+    if (changes.data.walk_in_occupied === false && current.walk_in_occupied) {
+      const { data: activeSession, error: activeError } = await supabaseAdmin
+        .from("pool_sessions").select("id").eq("table_id", id.data).eq("status", "Active").single();
+      if (activeError && activeError.code !== "PGRST116") throw activeError;
+      if (activeSession) {
+        const { error: endError } = await supabaseAdmin.from("pool_sessions").update({
+          status: "Ended",
+          ended_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }).eq("id", activeSession.id);
+        if (endError) throw endError;
+      }
+    }
+
     const { data, error } = await supabaseAdmin.from("tables").update(changes.data).eq("id", id.data)
       .select("id, name, hourly_rate, status, walk_in_occupied").single();
     if (error?.code === "PGRST116") return res.status(404).json({ error: "The selected table was not found." });
@@ -193,6 +299,119 @@ router.patch("/bookings/:id/status", async (req, res, next) => {
       .select("id, status").single();
     if (error) throw error;
     res.json({ booking: data });
+  } catch (error) { next(error); }
+});
+
+router.post("/active-sessions/:sessionType/:id/extend", async (req, res, next) => {
+  const sessionType = z.enum(["Timed", "WalkIn"]).safeParse(req.params.sessionType);
+  const id = z.string().uuid().safeParse(req.params.id);
+  const body = z.object({ minutes: z.number().int().refine((value) => value === 60, "Only 1-hour extensions are supported.") }).safeParse(req.body);
+  if (!sessionType.success || !id.success || !body.success) {
+    return res.status(400).json({ error: body.error?.issues[0]?.message || "Invalid session extension." });
+  }
+  try {
+    if (sessionType.data === "WalkIn") {
+      const { data: current, error: fetchError } = await supabaseAdmin
+        .from("pool_sessions").select("id, duration_minutes").eq("id", id.data).eq("status", "Active").single();
+      if (fetchError?.code === "PGRST116") return res.status(409).json({ error: "This walk-in session is no longer active." });
+      if (fetchError) throw fetchError;
+      const { data, error } = await supabaseAdmin.from("pool_sessions").update({
+        duration_minutes: current.duration_minutes + body.data.minutes,
+        updated_at: new Date().toISOString(),
+      }).eq("id", id.data).eq("status", "Active")
+        .select("id, duration_minutes").single();
+      if (error) throw error;
+      return res.json({ session: data });
+    }
+    const { data: current, error: fetchError } = await supabaseAdmin
+      .from("bookings").select("id, duration_hours, status, booking_type").eq("id", id.data)
+      .eq("status", "Confirmed").eq("booking_type", "Fixed").single();
+    if (fetchError?.code === "PGRST116") return res.status(409).json({ error: "This timed booking is no longer active." });
+    if (fetchError) throw fetchError;
+    const durationHours = current.duration_hours + body.data.minutes / 60;
+    const { data, error } = await supabaseAdmin.from("bookings").update({ duration_hours: durationHours })
+      .eq("id", id.data).eq("status", "Confirmed").eq("booking_type", "Fixed")
+      .select("id, duration_hours").single();
+    if (error) throw error;
+    res.json({ session: data });
+  } catch (error) { next(error); }
+});
+
+router.post("/active-sessions/:sessionType/:id/transfer", async (req, res, next) => {
+  const sessionType = z.enum(["Timed", "Open", "WalkIn"]).safeParse(req.params.sessionType);
+  const id = z.string().uuid().safeParse(req.params.id);
+  const body = z.object({ table_id: z.string().uuid() }).safeParse(req.body);
+  if (!sessionType.success || !id.success || !body.success) {
+    return res.status(400).json({ error: "A valid active session and destination table are required." });
+  }
+  try {
+    const { data: destination, error: destinationError } = await supabaseAdmin
+      .from("tables").select("id, name, status, walk_in_occupied").eq("id", body.data.table_id).single();
+    if (destinationError?.code === "PGRST116") return res.status(404).json({ error: "The destination table was not found." });
+    if (destinationError) throw destinationError;
+    if (destination.status !== "Available" || destination.walk_in_occupied) {
+      return res.status(409).json({ error: "The destination table is unavailable." });
+    }
+
+    if (sessionType.data === "WalkIn") {
+      const { data: current, error: currentError } = await supabaseAdmin
+        .from("pool_sessions").select("id, table_id").eq("id", id.data).eq("status", "Active").single();
+      if (currentError?.code === "PGRST116") return res.status(409).json({ error: "This walk-in session is no longer active." });
+      if (currentError) throw currentError;
+      const { error: transferError } = await supabaseAdmin.from("pool_sessions").update({ table_id: body.data.table_id }).eq("id", id.data);
+      if (transferError) throw transferError;
+      await Promise.all([
+        supabaseAdmin.from("tables").update({ walk_in_occupied: false }).eq("id", current.table_id),
+        supabaseAdmin.from("tables").update({ walk_in_occupied: true }).eq("id", body.data.table_id),
+      ]);
+      return res.json({ transferred: true, table_id: body.data.table_id, table_name: destination.name });
+    }
+
+    const { data: current, error: currentError } = await supabaseAdmin
+      .from("bookings").select("id, table_id, booking_type, status").eq("id", id.data)
+      .eq("status", "Confirmed").eq("booking_type", sessionType.data === "Timed" ? "Fixed" : "Open").single();
+    if (currentError?.code === "PGRST116") return res.status(409).json({ error: "This booking session is no longer active." });
+    if (currentError) throw currentError;
+    const { error: transferError } = await supabaseAdmin.from("bookings").update({ table_id: body.data.table_id }).eq("id", id.data);
+    if (transferError) throw transferError;
+    res.json({ transferred: true, table_id: body.data.table_id, table_name: destination.name });
+  } catch (error) { next(error); }
+});
+
+router.get("/revenue", async (req, res, next) => {
+  const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).safeParse(req.query.date);
+  if (!date.success || !isValidISODate(date.data)) return res.status(400).json({ error: "A valid date is required." });
+  try {
+    const dayStart = `${date.data}T00:00:00Z`;
+    const nextDay = new Date(`${date.data}T00:00:00Z`);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const dayEnd = nextDay.toISOString();
+    const [completedBookings, walkIns] = await Promise.all([
+      supabaseAdmin.from("bookings")
+        .select("currency, payment_method, total_amount, final_total, status, booking_type")
+        .in("status", ["Completed", "Confirmed"])
+        .or(`booking_date.eq.${date.data}`),
+      supabaseAdmin.from("pool_sessions")
+        .select("currency, payment_method, total_amount")
+        .eq("status", "Ended")
+        .gte("ended_at", dayStart)
+        .lt("ended_at", dayEnd),
+    ]);
+    if (completedBookings.error) throw completedBookings.error;
+    if (walkIns.error) throw walkIns.error;
+    const summary = {
+      USD: { Zaad: 0, eDahab: 0, Cash: 0 },
+      SLSH: { Zaad: 0, eDahab: 0, Cash: 0 },
+    };
+    for (const booking of completedBookings.data) {
+      const amount = booking.booking_type === "Open" ? booking.final_total : booking.total_amount;
+      if (amount === null || booking.status === "Confirmed" && booking.booking_type === "Fixed") continue;
+      summary[booking.currency][booking.payment_method] += Number(amount);
+    }
+    for (const walkIn of walkIns.data) {
+      summary[walkIn.currency][walkIn.payment_method] += Number(walkIn.total_amount || 0);
+    }
+    res.json({ summary });
   } catch (error) { next(error); }
 });
 

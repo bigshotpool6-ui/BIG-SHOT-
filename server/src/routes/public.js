@@ -28,6 +28,20 @@ router.get("/settings", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
+router.get("/bookings/:id", async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) return res.status(400).json({ error: "Invalid booking." });
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("bookings")
+      .select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status")
+      .eq("id", id.data).single();
+    if (error?.code === "PGRST116") return res.status(404).json({ error: "Booking not found." });
+    if (error) throw error;
+    res.set("Cache-Control", "no-store").json({ booking: data });
+  } catch (error) { next(error); }
+});
+
 router.get("/tables", async (_req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin

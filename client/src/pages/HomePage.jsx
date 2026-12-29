@@ -19,6 +19,14 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [trackedBooking, setTrackedBooking] = useState(() => {
+    try {
+      const stored = sessionStorage.getItem("bigshot:booking");
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
+  });
   const [clock, setClock] = useState(Date.now);
   const [date, setDate] = useState(() => getHargeisaDateTime().date);
   const [time, setTime] = useState(() => getHargeisaDateTime().time);
@@ -53,6 +61,40 @@ export default function HomePage() {
     const timer = window.setInterval(refresh, 30000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  useEffect(() => {
+    if (!tables.length || selected) return;
+    try {
+      const checkout = JSON.parse(sessionStorage.getItem("bigshot:checkout") || "null");
+      if (checkout?.step === "dial" || checkout?.step === "details") {
+        const restoredTable = tables.find((table) => table.id === checkout.table_id);
+        if (restoredTable) setSelected(restoredTable);
+      }
+    } catch {
+      // Ignore invalid saved checkout state.
+    }
+  }, [tables, selected]);
+
+  useEffect(() => {
+    if (!trackedBooking?.id || trackedBooking.status === "Confirmed" || trackedBooking.status === "Cancelled" || trackedBooking.status === "Completed") return undefined;
+    let active = true;
+    const poll = async () => {
+      try {
+        const result = await apiRequest(`/api/bookings/${trackedBooking.id}`);
+        if (!active) return;
+        setTrackedBooking(result.booking);
+        sessionStorage.setItem("bigshot:booking", JSON.stringify(result.booking));
+      } catch {
+        // Keep the last known state while temporary network errors occur.
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [trackedBooking?.id, trackedBooking?.status]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
@@ -98,12 +140,16 @@ export default function HomePage() {
     if (isHargeisaStartTimePast(booking.booking_date, booking.start_time)) {
       throw new Error("The selected start time has already passed in Hargeisa time.");
     }
-    await apiRequest("/api/bookings", { method: "POST", body: JSON.stringify(booking) });
+    const result = await apiRequest("/api/bookings", { method: "POST", body: JSON.stringify(booking) });
+    const nextBooking = { ...result.booking, table_id: booking.table_id };
+    sessionStorage.setItem("bigshot:booking", JSON.stringify(nextBooking));
+    setTrackedBooking(nextBooking);
     setSelected(null);
     await refresh();
     setNotice(booking.booking_type === "Open"
       ? "Payment submitted! Your Open Table booking is pending owner confirmation."
       : "Payment submitted! Your booking is pending owner confirmation.");
+    return nextBooking;
   }
 
   return (
@@ -159,6 +205,10 @@ export default function HomePage() {
           <p className="hidden items-center gap-2 text-xs text-muted md:flex"><span className="h-2 w-2 rounded-full bg-lime" /> Available <span className="ml-3 h-2 w-2 rounded-full bg-white/25" /> Unavailable</p>
         </div>
         {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
+        {trackedBooking && <div role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm ${trackedBooking.status === "Confirmed" ? "border-lime/30 bg-lime/10 text-lime" : "border-white/10 bg-panel text-muted"}`}>
+          <strong>{trackedBooking.status === "Confirmed" ? "Confirmed" : trackedBooking.status === "Cancelled" ? "Cancelled" : trackedBooking.status === "Completed" ? "Completed" : "Pending owner confirmation"}</strong>
+          <span className="ml-2">· Booking status updates automatically.</span>
+        </div>}
         {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="font-semibold text-red-200">Live availability is temporarily unavailable</p>

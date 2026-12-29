@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Phone, Smartphone } from "lucide-react";
 import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
 import { formatHargeisaDate, isHargeisaStartTimePast } from "../../../shared/time.js";
@@ -9,12 +9,23 @@ const paymentOptions = [
 ];
 
 export default function BookingForm({ table, bookings, settings, bookingType, slot, now, onClose, onBooked }) {
-  const [form, setForm] = useState({
+  const checkoutKey = "bigshot:checkout";
+  const [checkout, setCheckout] = useState(() => {
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(checkoutKey) || "null");
+      if (stored?.table_id === table.id) return stored;
+    } catch {
+      // Ignore invalid saved checkout state.
+    }
+    return null;
+  });
+  const [form, setForm] = useState(() => checkout?.form || {
     customer_name: "",
     customer_phone: "",
     payment_method: "Zaad",
     currency: "USD",
   });
+  const [step, setStep] = useState(() => checkout?.step || "details");
   const formRef = useRef(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,6 +50,22 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
     (bookingType === "Open" || timeToMinutes(slot.time) + duration * 60 <= 24 * 60) &&
     !bookingOverlaps(bookings, table.id, slot.time, duration, bookingType);
   const ussdHref = dialDetails?.href || null;
+
+  useEffect(() => {
+    sessionStorage.setItem(checkoutKey, JSON.stringify({
+      table_id: table.id,
+      booking_id: checkout?.booking_id || null,
+      provider: form.payment_method,
+      currency: form.currency,
+      amount: total,
+      step,
+      form,
+    }));
+  }, [table.id, checkout?.booking_id, form, step, total]);
+
+  function markPaymentStep() {
+    setStep("dial");
+  }
 
   function update(event) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -68,11 +95,15 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
   }
 
   function startPayment() {
-    if (validatePayment()) window.location.href = ussdHref;
+    if (validatePayment()) {
+      markPaymentStep();
+      window.location.href = ussdHref;
+    }
   }
 
   function followDialLink(event) {
     if (busy || !validatePayment()) event.preventDefault();
+    else markPaymentStep();
   }
 
   async function submit(event) {
@@ -96,7 +127,7 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
     }
     setBusy(true);
     try {
-      await onBooked({
+      const booking = await onBooked({
         table_id: table.id,
         ...form,
         booking_date: slot.date,
@@ -106,6 +137,16 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
         booking_type: bookingType,
         currency: form.currency,
       });
+      setStep("paid");
+      sessionStorage.setItem(checkoutKey, JSON.stringify({
+        table_id: table.id,
+        booking_id: booking?.id || null,
+        provider: form.payment_method,
+        currency: form.currency,
+        amount: total,
+        step: "paid",
+        form,
+      }));
     } catch (reason) {
       setError(reason.message);
     } finally {
