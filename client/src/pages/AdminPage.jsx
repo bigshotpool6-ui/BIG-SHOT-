@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Check, ChevronDown, CircleDollarSign, LogOut, RefreshCw, Shield, Volume2, VolumeX, X } from "lucide-react";
 import TopBar from "../components/TopBar.jsx";
 import { apiRequest } from "../lib/api.js";
@@ -56,7 +56,38 @@ function decodeApplicationServerKey(encodedKey) {
   return Uint8Array.from(window.atob(base64), (character) => character.charCodeAt(0));
 }
 
-export default function AdminPage() {
+class AdminErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error, info) {
+    console.error("Admin page failed to render:", error, info);
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <main className="min-h-screen bg-ink px-5 py-16">
+          <section role="alert" className="mx-auto max-w-lg rounded-3xl border border-red-400/20 bg-panel p-7 text-center">
+            <p className="eyebrow mb-2">OWNER DASHBOARD</p>
+            <h1 className="font-display text-3xl font-bold text-white">The dashboard needs to reload.</h1>
+            <p className="mt-3 text-sm leading-6 text-muted">A live floor update could not be displayed. Reload the page to recover safely.</p>
+            <button type="button" onClick={() => window.location.reload()} className="mt-6 min-h-12 rounded-xl bg-lime px-5 font-bold text-ink hover:bg-white">Reload dashboard</button>
+          </section>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function AdminPageContent() {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState("");
@@ -347,42 +378,49 @@ export default function AdminPage() {
     } finally {
       setBusy("");
     }
+  }
 
-    async function extendSession(active, minutes) {
-      setBusy(active.id);
-      setError("");
-      try {
-        await apiRequest(`/api/admin/active-sessions/${active.session_type}/${active.id}/extend`, {
-          method: "POST",
-          token: session.access_token,
-          body: JSON.stringify({ minutes }),
-        });
-        await loadData();
-      } catch (reason) {
-        setError(reason.message);
-      } finally {
-        setBusy("");
-      }
+  async function extendSession(active, minutes) {
+    if (!active?.id || !active?.session_type) {
+      setError("The active session could not be identified.");
+      return;
     }
+    setBusy(active.id);
+    setError("");
+    try {
+      await apiRequest(`/api/admin/active-sessions/${active.session_type}/${active.id}/extend`, {
+        method: "POST",
+        token: session.access_token,
+        body: JSON.stringify({ minutes }),
+      });
+      await loadData();
+    } catch (reason) {
+      setError(reason.message || "The active session could not be extended.");
+    } finally {
+      setBusy("");
+    }
+  }
 
-    async function transferActiveSession(event) {
-      event.preventDefault();
-      if (!transferSession?.table_id) return;
-      setBusy(transferSession.id);
-      setError("");
-      try {
-        await apiRequest(`/api/admin/active-sessions/${transferSession.session_type}/${transferSession.id}/transfer`, {
-          method: "POST",
-          token: session.access_token,
-          body: JSON.stringify({ table_id: transferSession.table_id }),
-        });
-        await loadData();
-        setTransferSession(null);
-      } catch (reason) {
-        setError(reason.message);
-      } finally {
-        setBusy("");
-      }
+  async function transferActiveSession(event) {
+    event.preventDefault();
+    if (!transferSession?.id || !transferSession?.session_type || !transferSession?.table_id) {
+      setError("Choose a destination table before transferring the active session.");
+      return;
+    }
+    setBusy(transferSession.id);
+    setError("");
+    try {
+      await apiRequest(`/api/admin/active-sessions/${transferSession.session_type}/${transferSession.id}/transfer`, {
+        method: "POST",
+        token: session.access_token,
+        body: JSON.stringify({ table_id: transferSession.table_id }),
+      });
+      await loadData();
+      setTransferSession(null);
+    } catch (reason) {
+      setError(reason.message || "The active session could not be transferred.");
+    } finally {
+      setBusy("");
     }
   }
 
@@ -532,7 +570,7 @@ export default function AdminPage() {
   );
 
   const pendingCount = bookings.filter((booking) => booking.status === "Pending").length;
-  const openActiveSessions = bookings.filter((booking) => booking.booking_type === "Open" && booking.session_status === "Active");
+  const openActiveSessions = activeSessions.filter((active) => active.session_type === "Open" || active.session_type === "WalkIn");
   function elapsed(startedAt) {
     const elapsedMinutes = Math.max(0, Math.floor((clock - new Date(startedAt).getTime()) / 60000));
     const hours = Math.floor(elapsedMinutes / 60);
@@ -584,10 +622,11 @@ export default function AdminPage() {
             </div>)}
           </div>
         </section>}
-        <div className="mb-10 grid gap-4 sm:grid-cols-3">
+        <div className="mb-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">TOTAL TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-white">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : tables.length}<span className="ml-2 text-sm font-normal text-muted">in hall</span></p></div>
           <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">PENDING PAYMENTS</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : pendingCount}<span className="ml-2 text-sm font-normal text-muted">to review</span></p></div>
-          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">ACTIVE OPEN TABLES</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : openActiveSessions.length}<span className="ml-2 text-sm font-normal text-muted">in play</span></p></div>
+          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">OPEN TABLES / WALK-INS</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : openActiveSessions.length}<span className="ml-2 text-sm font-normal text-muted">active</span></p></div>
+          <div className="rounded-2xl border border-white/[.08] bg-panel p-6"><p className="text-xs font-bold tracking-wider text-muted">IN PLAY</p><p className="tabular-nums mt-2 font-display text-4xl font-bold text-lime">{dataLoading ? <span className="inline-block h-9 w-12 animate-pulse rounded bg-white/[.06] align-middle" /> : dataLoadFailed ? "—" : activeSessions.length}<span className="ml-2 text-sm font-normal text-muted">tables</span></p></div>
         </div>
         <section className="mb-10">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
@@ -826,5 +865,13 @@ export default function AdminPage() {
         </section>
       </div>}
     </main>
+  );
+}
+
+export default function AdminPage() {
+  return (
+    <AdminErrorBoundary>
+      <AdminPageContent />
+    </AdminErrorBoundary>
   );
 }
