@@ -313,28 +313,98 @@ router.post("/active-sessions/:sessionType/:id/extend", async (req, res, next) =
     if (sessionType.data === "WalkIn") {
       const { data: current, error: fetchError } = await supabaseAdmin
         .from("pool_sessions").select("id, duration_minutes").eq("id", id.data).eq("status", "Active").single();
-      if (fetchError?.code === "PGRST116") return res.status(409).json({ error: "This walk-in session is no longer active." });
-      if (fetchError) throw fetchError;
+      if (fetchError?.code === "PGRST116") return res.status(404).json({ error: "This walk-in session was not found or is no longer active." });
+      if (fetchError) {
+        console.error("Failed to load walk-in session for extension:", fetchError);
+        return res.status(500).json({ error: "The walk-in session could not be loaded for extension." });
+      }
+      const proposedMinutes = current.duration_minutes + body.data.minutes;
+      if (proposedMinutes > 1440) {
+        return res.status(400).json({ error: "The walk-in session cannot exceed 24 hours." });
+      }
       const { data, error } = await supabaseAdmin.from("pool_sessions").update({
-        duration_minutes: current.duration_minutes + body.data.minutes,
+        duration_minutes: proposedMinutes,
         updated_at: new Date().toISOString(),
       }).eq("id", id.data).eq("status", "Active")
         .select("id, duration_minutes").single();
-      if (error) throw error;
+      if (error) {
+        console.error("Failed to extend walk-in session:", error);
+        return res.status(409).json({ error: error.message || "The walk-in session could not be extended." });
+      }
       return res.json({ session: data });
     }
     const { data: current, error: fetchError } = await supabaseAdmin
-      .from("bookings").select("id, duration_hours, status, booking_type").eq("id", id.data)
+      .from("bookings").select("id, table_id, booking_date, start_time, duration_hours, currency, status, booking_type").eq("id", id.data)
       .eq("status", "Confirmed").eq("booking_type", "Fixed").single();
-    if (fetchError?.code === "PGRST116") return res.status(409).json({ error: "This timed booking is no longer active." });
-    if (fetchError) throw fetchError;
-    const durationHours = current.duration_hours + body.data.minutes / 60;
-    const { data, error } = await supabaseAdmin.from("bookings").update({ duration_hours: durationHours })
+    if (fetchError?.code === "PGRST116") return res.status(404).json({ error: "This timed booking was not found or is no longer confirmed." });
+    if (fetchError) {
+      console.error("Failed to load timed booking for extension:", fetchError);
+      return res.status(500).json({ error: "The timed booking could not be loaded for extension." });
+    }
+    const durationHours = Number(current.duration_hours) + body.data.minutes / 60;
+    if (durationHours > 12) {
+      return res.status(400).json({ error: "A timed booking cannot exceed 12 hours." });
+    }
+    const { data: settings, error: settingsError } = await supabaseAdmin
+      .from("hall_settings")
+      .select("hourly_rate_usd, hourly_rate_slsh")
+      .eq("id", true)
+      .single();
+    if (settingsError) {
+      console.error("Failed to load hourly rate for timed booking extension:", settingsError);
+      return res.status(500).json({ error: "The current hourly rate could not be loaded." });
+    }
+    const hourlyRate = current.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
+    if (hourlyRate === null || hourlyRate === undefined) {
+      return res.status(409).json({ error: `Pricing for ${current.currency} is not configured.` });
+    }
+    const totalAmount = Number((Number(hourlyRate) * durationHours).toFixed(2));
+    const startEpoch = getHargeisaBookingEndEpoch(current.booking_date, current.start_time, 0);
+    const proposedEndEpoch = getHargeisaBookingEndEpoch(current.booking_date, current.start_time, durationHours);
+    if (!Number.isFinite(startEpoch) || !Number.isFinite(proposedEndEpoch) || proposedEndEpoch <= startEpoch) {
+      return res.status(400).json({ error: "The requested booking end time is invalid." });
+    }
+    const { data: competingBookings, error: competingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, booking_date, start_time, duration_hours, booking_type, session_status, status")
+      .eq("table_id", current.table_id)
+      .eq("booking_date", current.booking_date)
+      .in("status", ["Pending", "Confirmed"]);
+    if (competingError) {
+      console.error("Failed to check timed booking overlap:", competingError);
+      return res.status(500).json({ error: "The booking overlap check failed." });
+    }
+    const overlaps = (competingBookings || []).some((booking) => {
+      if (booking.id === current.id) return false;
+      const existingStart = getHargeisaBookingEndEpoch(booking.booking_date, booking.start_time, 0);
+      const existingEnd = getHargeisaBookingEndEpoch(
+        booking.booking_date,
+        booking.start_time,
+        booking.booking_type === "Open" ? 24 : Number(booking.duration_hours),
+      );
+      return Number.isFinite(existingStart) && Number.isFinite(existingEnd) &&
+        startEpoch < existingEnd && existingStart < proposedEndEpoch;
+    });
+    if (overlaps) {
+      return res.status(409).json({ error: "The 1-hour extension overlaps another booking or active session." });
+    }
+    const { data, error } = await supabaseAdmin.from("bookings").update({
+      duration_hours: durationHours,
+      total_amount: totalAmount,
+    })
       .eq("id", id.data).eq("status", "Confirmed").eq("booking_type", "Fixed")
-      .select("id, duration_hours").single();
-    if (error) throw error;
+      .select("id, duration_hours, total_amount, currency").single();
+    if (error) {
+      console.error("Failed to extend timed booking:", error);
+      if (error.code === "23P01") return res.status(409).json({ error: "The 1-hour extension overlaps another booking." });
+      if (error.code === "22023" || error.code === "23514") return res.status(400).json({ error: "The 1-hour extension is outside the permitted booking window." });
+      return res.status(500).json({ error: "The timed booking could not be extended." });
+    }
     res.json({ session: data });
-  } catch (error) { next(error); }
+  } catch (error) {
+    console.error("Unexpected timed/walk-in extension failure:", error);
+    return res.status(500).json({ error: "The active session could not be extended." });
+  }
 });
 
 router.post("/active-sessions/:sessionType/:id/transfer", async (req, res, next) => {

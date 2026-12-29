@@ -13,6 +13,13 @@ export async function apiRequest(path, { token, ...options } = {}) {
     },
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Something went wrong. Please try again.");
+  if (!response.ok) {
+    const message = typeof result.error === "string" && result.error.trim()
+      ? result.error
+      : `Request failed (${response.status}). Please try again.`;
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
