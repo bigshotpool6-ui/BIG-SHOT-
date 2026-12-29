@@ -99,6 +99,8 @@ function AdminPageContent() {
   const [tables, setTables] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [revenueSummary, setRevenueSummary] = useState(null);
+  const [lifetimeRevenue, setLifetimeRevenue] = useState(null);
+  const [revenueScope, setRevenueScope] = useState("today");
   const [pricingOpen, setPricingOpen] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
@@ -169,13 +171,14 @@ function AdminPageContent() {
     try {
       const params = new URLSearchParams({ date });
       if (statusFilter !== "All") params.set("status", statusFilter);
-      const [bookingResult, monitorResult, tableResult, settingsResult, activeResult, revenueResult] = await Promise.all([
+      const [bookingResult, monitorResult, tableResult, settingsResult, activeResult, revenueResult, lifetimeResult] = await Promise.all([
         apiRequest(`/api/admin/bookings?${params}`, { token: session.access_token }),
         apiRequest("/api/admin/bookings/monitor", { token: session.access_token }),
         apiRequest("/api/admin/tables", { token: session.access_token }),
         apiRequest("/api/admin/settings", { token: session.access_token }),
         apiRequest("/api/admin/active-sessions", { token: session.access_token }),
         apiRequest(`/api/admin/revenue?date=${encodeURIComponent(dateToday())}`, { token: session.access_token }),
+        apiRequest("/api/admin/revenue?scope=lifetime&groupBy=day", { token: session.access_token }),
       ]);
       setBookings(bookingResult.bookings);
       setMonitoredBookings(monitorResult.bookings);
@@ -183,6 +186,7 @@ function AdminPageContent() {
       setSettings(settingsResult.settings);
       setActiveSessions(activeResult.sessions);
       setRevenueSummary(revenueResult.summary);
+      setLifetimeRevenue(lifetimeResult);
       setSettingsDraft({
         ...settingsResult.settings,
         hourly_rate_usd: String(settingsResult.settings.hourly_rate_usd),
@@ -659,17 +663,32 @@ function AdminPageContent() {
         </section>
         <section className="mb-10 rounded-2xl border border-white/[.08] bg-panel p-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div><p className="eyebrow mb-2">SHIFT / DAILY REVENUE</p><h2 className="font-display text-2xl font-bold text-white">Collected today</h2></div>
-            <p className="text-xs text-muted">{dateToday()} · Hargeisa</p>
+            <div><p className="eyebrow mb-2">REVENUE</p><h2 className="font-display text-2xl font-bold text-white">{revenueScope === "today" ? "Collected today" : "Lifetime Cash (Daily)"}</h2></div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setRevenueScope("today")} className={`min-h-9 rounded-lg px-3 text-xs font-bold ${revenueScope === "today" ? "bg-lime text-ink" : "border border-white/10 text-muted hover:text-white"}`}>Today's shift</button>
+              <button type="button" onClick={() => setRevenueScope("lifetime")} className={`min-h-9 rounded-lg px-3 text-xs font-bold ${revenueScope === "lifetime" ? "bg-lime text-ink" : "border border-white/10 text-muted hover:text-white"}`}>Lifetime cash</button>
+            </div>
           </div>
-          {revenueSummary ? <div className="mt-4 grid gap-4 md:grid-cols-2">
+          {revenueScope === "today" && <p className="mt-2 text-xs text-muted">{dateToday()} · Hargeisa</p>}
+          {revenueScope === "today" && (revenueSummary ? <div className="mt-4 grid gap-4 md:grid-cols-2">
             {["USD", "SLSH"].map((currency) => <div key={currency} className="rounded-xl border border-white/[.08] bg-ink/40 p-4">
               <p className="text-sm font-bold text-white">{currency}</p>
               <div className="mt-3 grid grid-cols-3 gap-2 text-xs text-muted">
                 {["Zaad", "eDahab", "Cash"].map((method) => <div key={method}><p>{method}</p><p className="tabular-nums mt-1 font-bold text-white">{formatCurrency(revenueSummary[currency][method], currency)}</p></div>)}
               </div>
             </div>)}
-          </div> : <p className="mt-4 text-sm text-muted">Revenue summary could not be loaded.</p>}
+          </div> : <p className="mt-4 text-sm text-muted">Revenue summary could not be loaded.</p>)}
+          {revenueScope === "lifetime" && lifetimeRevenue && <>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-lime/10 p-4"><p className="text-xs font-bold text-muted">LIFETIME CASH USD</p><p className="tabular-nums mt-1 font-display text-2xl font-bold text-lime">{formatCurrency(lifetimeRevenue.lifetime.usd, "USD")}</p></div>
+              <div className="rounded-xl bg-lime/10 p-4"><p className="text-xs font-bold text-muted">LIFETIME CASH SLSH</p><p className="tabular-nums mt-1 font-display text-2xl font-bold text-lime">{formatCurrency(lifetimeRevenue.lifetime.slsh, "SLSH")}</p></div>
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm"><thead className="border-b border-white/10 text-xs uppercase tracking-wider text-muted"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">Cash USD</th><th className="px-3 py-3">Cash SLSH</th><th className="px-3 py-3">Sessions</th></tr></thead>
+                <tbody className="divide-y divide-white/[.06]">{lifetimeRevenue.daily.map((row) => <tr key={row.date}><td className="px-3 py-3 text-white">{row.date}</td><td className="tabular-nums px-3 py-3 text-white">{formatCurrency(row.usd, "USD")}</td><td className="tabular-nums px-3 py-3 text-white">{formatCurrency(row.slsh, "SLSH")}</td><td className="tabular-nums px-3 py-3 text-muted">{row.count}</td></tr>)}</tbody>
+              </table>
+            </div>
+          </>}
         </section>
         <section className="mb-10">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">

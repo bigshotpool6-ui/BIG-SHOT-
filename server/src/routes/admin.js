@@ -449,18 +449,89 @@ router.post("/active-sessions/:sessionType/:id/transfer", async (req, res, next)
 });
 
 router.get("/revenue", async (req, res, next) => {
-  const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).safeParse(req.query.date);
-  if (!date.success || !isValidISODate(date.data)) return res.status(400).json({ error: "A valid date is required." });
+  const query = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    scope: z.enum(["today", "lifetime"]).default("today"),
+    groupBy: z.enum(["day"]).optional(),
+  }).safeParse(req.query);
+  if (!query.success) return res.status(400).json({ error: "Invalid revenue query." });
+  if (query.data.scope === "today" && (!query.data.date || !isValidISODate(query.data.date))) {
+    return res.status(400).json({ error: "A valid date is required for today's revenue." });
+  }
+  if (query.data.scope === "lifetime" && query.data.groupBy !== "day") {
+    return res.status(400).json({ error: "Lifetime revenue requires groupBy=day." });
+  }
   try {
-    const dayStart = `${date.data}T00:00:00Z`;
-    const nextDay = new Date(`${date.data}T00:00:00Z`);
+    if (query.data.scope === "lifetime") {
+      const hargeisaDate = (timestamp) => {
+        if (!timestamp) return null;
+        const date = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Africa/Mogadishu",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).formatToParts(new Date(timestamp)).reduce((values, part) => {
+          if (part.type !== "literal") values[part.type] = part.value;
+          return values;
+        }, {});
+        return `${date.year}-${date.month}-${date.day}`;
+      };
+      const [bookingResult, poolResult, completedResult] = await Promise.all([
+        supabaseAdmin.from("bookings")
+          .select("id, currency, payment_method, total_amount, deposit_amount, final_total, booking_type, status, created_at, session_ended_at")
+          .eq("payment_method", "Cash")
+          .in("status", ["Confirmed", "Completed"]),
+        supabaseAdmin.from("pool_sessions")
+          .select("id, currency, payment_method, total_amount, ended_at")
+          .eq("payment_method", "Cash")
+          .eq("status", "Ended"),
+        supabaseAdmin.from("completed_bookings")
+          .select("id, currency, payment_method, total_amount, completed_at")
+          .eq("payment_method", "Cash"),
+      ]);
+      if (bookingResult.error && bookingResult.error.code !== "PGRST205") throw bookingResult.error;
+      if (poolResult.error) throw poolResult.error;
+      if (completedResult.error && completedResult.error.code !== "PGRST205") throw completedResult.error;
+
+      const rows = new Map();
+      const addRow = (timestamp, currency, amount, count = 1) => {
+        const day = hargeisaDate(timestamp);
+        if (!day || !["USD", "SLSH"].includes(currency)) return;
+        const current = rows.get(day) || { date: day, usd: 0, slsh: 0, count: 0 };
+        current[currency.toLowerCase()] += Number(amount || 0);
+        current.count += count;
+        rows.set(day, current);
+      };
+      for (const booking of bookingResult.data || []) {
+        const amount = booking.booking_type === "Open"
+          ? (booking.final_total ?? booking.deposit_amount)
+          : booking.total_amount;
+        addRow(booking.session_ended_at || booking.created_at, booking.currency, amount);
+      }
+      for (const session of poolResult.data || []) {
+        addRow(session.ended_at, session.currency, session.total_amount);
+      }
+      for (const booking of completedResult.data || []) {
+        addRow(booking.completed_at, booking.currency, booking.total_amount);
+      }
+      const daily = [...rows.values()].sort((left, right) => right.date.localeCompare(left.date));
+      const lifetime = daily.reduce((totals, row) => ({
+        usd: totals.usd + row.usd,
+        slsh: totals.slsh + row.slsh,
+      }), { usd: 0, slsh: 0 });
+      return res.json({ scope: "lifetime", groupBy: "day", daily, lifetime });
+    }
+
+    const date = query.data.date;
+    const dayStart = `${date}T00:00:00Z`;
+    const nextDay = new Date(`${date}T00:00:00Z`);
     nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     const dayEnd = nextDay.toISOString();
     const [completedBookings, walkIns] = await Promise.all([
       supabaseAdmin.from("bookings")
         .select("currency, payment_method, total_amount, final_total, status, booking_type")
         .in("status", ["Completed", "Confirmed"])
-        .or(`booking_date.eq.${date.data}`),
+        .or(`booking_date.eq.${date}`),
       supabaseAdmin.from("pool_sessions")
         .select("currency, payment_method, total_amount")
         .eq("status", "Ended")
