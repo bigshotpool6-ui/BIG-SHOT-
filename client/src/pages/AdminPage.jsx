@@ -239,6 +239,25 @@ function AdminPageContent() {
   }, [session]);
 
   useEffect(() => {
+    if (!session?.access_token || revenueScope !== "lifetime") return undefined;
+    let active = true;
+    const refreshLifetime = async () => {
+      try {
+        const result = await apiRequest("/api/admin/revenue?scope=lifetime&groupBy=day", { token: session.access_token });
+        if (active) setLifetimeRevenue(result);
+      } catch (reason) {
+        if (active) setError(reason.message || "Lifetime cash revenue could not be refreshed.");
+      }
+    };
+    refreshLifetime();
+    const timer = window.setInterval(refreshLifetime, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [session, revenueScope]);
+
+  useEffect(() => {
     if (!session?.access_token) return undefined;
     if (!("serviceWorker" in navigator)) {
       setPushError("This browser does not support background push notifications.");

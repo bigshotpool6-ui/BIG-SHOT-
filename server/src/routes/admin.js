@@ -482,9 +482,9 @@ router.get("/revenue", async (req, res, next) => {
           .eq("payment_method", "Cash")
           .in("status", ["Confirmed", "Completed"]),
         supabaseAdmin.from("pool_sessions")
-          .select("id, currency, payment_method, total_amount, ended_at")
+          .select("id, currency, payment_method, total_amount, started_at, ended_at, status")
           .eq("payment_method", "Cash")
-          .eq("status", "Ended"),
+          .in("status", ["Active", "Ended"]),
         supabaseAdmin.from("completed_bookings")
           .select("id, currency, payment_method, total_amount, completed_at")
           .eq("payment_method", "Cash"),
@@ -509,7 +509,7 @@ router.get("/revenue", async (req, res, next) => {
         addRow(booking.session_ended_at || booking.created_at, booking.currency, amount);
       }
       for (const session of poolResult.data || []) {
-        addRow(session.ended_at, session.currency, session.total_amount);
+        addRow(session.ended_at || session.started_at, session.currency, session.total_amount);
       }
       for (const booking of completedResult.data || []) {
         addRow(booking.completed_at, booking.currency, booking.total_amount);
