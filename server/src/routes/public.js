@@ -4,6 +4,7 @@ import { bookingOverlaps, BOOKING_CONFLICT_MESSAGE } from "../../../shared/booki
 import { isValidISODate, validateBookingWindow } from "../booking-time.js";
 import { config } from "../config.js";
 import { supabaseAdmin } from "../supabase.js";
+import { isAvailabilityCheckError, requireAvailabilityRecord, requireAvailabilityRows } from "../availability-check.js";
 import { bookingModificationSchema } from "../booking-modification.js";
 
 const router = Router();
@@ -81,61 +82,26 @@ router.patch("/bookings/:id", async (req, res, next) => {
         .eq("booking_date", updatedBooking.booking_date)
         .in("status", ["Pending", "Confirmed"]),
     ]);
-    if (settingsError) {
-      console.error("Failed to load pricing for booking PATCH:", {
-        bookingId: id.data,
-        code: settingsError.code,
-        message: settingsError.message,
-        details: settingsError.details,
-        hint: settingsError.hint,
-      });
-      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
-    }
-    if (conflictsError) {
-      console.error("Failed to load booking conflicts for PATCH:", {
-        bookingId: id.data,
-        code: conflictsError.code,
-        message: conflictsError.message,
-        details: conflictsError.details,
-        hint: conflictsError.hint,
-      });
-      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
-    }
-    if (!Array.isArray(conflicts.data)) {
-      console.error("Booking conflict query returned invalid data:", {
-        bookingId: id.data,
-        dataType: typeof conflicts.data,
-      });
-      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
-    }
+    requireAvailabilityRecord({ data: settings, error: settingsError }, `PATCH pricing (${id.data})`);
+    const conflictRows = requireAvailabilityRows(
+      { data: conflicts, error: conflictsError },
+      `PATCH conflicts (${id.data})`,
+    );
     const activeSessions = await supabaseAdmin.from("bookings")
       .select("id, table_id, start_time, duration_hours, booking_type, session_status, status")
       .eq("table_id", existing.table_id)
       .eq("booking_type", "Open")
       .eq("session_status", "Active")
       .eq("status", "Confirmed");
-    if (activeSessions.error) {
-      console.error("Failed to load active Open Table sessions for booking PATCH:", {
-        bookingId: id.data,
-        code: activeSessions.error.code,
-        message: activeSessions.error.message,
-        details: activeSessions.error.details,
-        hint: activeSessions.error.hint,
-      });
-      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
-    }
-    if (!Array.isArray(activeSessions.data)) {
-      console.error("Active Open Table session query returned invalid data:", {
-        bookingId: id.data,
-        dataType: typeof activeSessions.data,
-      });
-      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
-    }
+    const activeSessionRows = requireAvailabilityRows(
+      activeSessions,
+      `PATCH active Open Table sessions (${id.data})`,
+    );
     const hourlyRate = existing.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
     if (hourlyRate === null) return res.status(400).json({ error: "Pricing is not configured for this booking." });
     const totalAmount = Number((Number(hourlyRate) * updatedBooking.duration_hours).toFixed(2));
     if (bookingOverlaps(
-      [...conflicts.data, ...activeSessions.data].filter((booking) => booking.id !== id.data),
+      [...conflictRows, ...activeSessionRows].filter((booking) => booking.id !== id.data),
       existing.table_id,
       updatedBooking.start_time,
       updatedBooking.duration_hours,
@@ -160,6 +126,9 @@ router.patch("/bookings/:id", async (req, res, next) => {
     if (error) throw error;
     res.set("Cache-Control", "no-store").json({ booking: data });
   } catch (error) {
+    if (isAvailabilityCheckError(error)) {
+      return res.status(503).json({ error: error.message });
+    }
     console.error("Booking PATCH failed:", {
       bookingId: id.data,
       code: error?.code,
@@ -249,7 +218,10 @@ router.post("/bookings", async (req, res, next) => {
     ]);
     if (tableError?.code === "PGRST116") return res.status(404).json({ error: "The selected table was not found." });
     if (tableError) throw tableError;
-    if (bookingsError) throw bookingsError;
+    const existingRows = requireAvailabilityRows(
+      { data: existing, error: bookingsError },
+      `POST conflicts (${booking.table_id})`,
+    );
     if (table.status !== "Available" || table.walk_in_occupied) {
       return res.status(409).json({ error: "This table is currently unavailable." });
     }
@@ -258,8 +230,14 @@ router.post("/bookings", async (req, res, next) => {
       supabaseAdmin.from("bookings").select("table_id, start_time, duration_hours, booking_type, session_status, status")
         .eq("table_id", booking.table_id).eq("booking_type", "Open").eq("session_status", "Active").eq("status", "Confirmed"),
     ]);
-    if (settingsError) throw settingsError;
-    if (sessionsError) throw sessionsError;
+    requireAvailabilityRecord(
+      { data: settings, error: settingsError },
+      `POST pricing (${booking.table_id})`,
+    );
+    const activeSessionRows = requireAvailabilityRows(
+      { data: activeSessions, error: sessionsError },
+      `POST active Open Table sessions (${booking.table_id})`,
+    );
     const hourlyRate = booking.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
     if (hourlyRate === null) {
       return res.status(400).json({ error: "SLSH pricing has not been configured by the hall." });
@@ -268,7 +246,7 @@ router.post("/bookings", async (req, res, next) => {
     if (Number(booking.total_amount.toFixed(2)) !== expectedTotal) {
       return res.status(400).json({ error: "The price changed. Please review the updated total and try again." });
     }
-    if (bookingOverlaps([...existing, ...activeSessions], booking.table_id, booking.start_time, booking.duration_hours, booking.booking_type)) {
+    if (bookingOverlaps([...existingRows, ...activeSessionRows], booking.table_id, booking.start_time, booking.duration_hours, booking.booking_type)) {
       return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     }
     const finalWindowError = validateBookingWindow(
@@ -287,7 +265,12 @@ router.post("/bookings", async (req, res, next) => {
     if (error?.code === "22023") return res.status(409).json({ error: "The table availability or price changed. Please refresh and try again." });
     if (error) throw error;
     res.status(201).json({ booking: data });
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (isAvailabilityCheckError(error)) {
+      return res.status(503).json({ error: error.message });
+    }
+    next(error);
+  }
 });
 
 export default router;
