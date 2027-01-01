@@ -255,7 +255,7 @@ export default function BookingForm({
               </div>
             </div>
             {bookingType === "Open" && <p className="mt-2 text-[11px] leading-4 text-muted md:mt-3 md:text-xs md:leading-5">The hall will record your final total when play ends.</p>}
-            {!editingTrackedBooking && <button type="button" onClick={beginTrackedBookingEdit} className="mt-3 min-h-10 w-full rounded-xl border border-lime/30 px-4 text-sm font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>}
+            <button type="button" onClick={beginTrackedBookingEdit} className="mt-3 min-h-10 w-full rounded-xl border border-lime/30 px-4 text-sm font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>
             {editingTrackedBooking && <form onSubmit={saveTrackedBookingEdit} className="mt-3 grid gap-3 border-t border-white/10 pt-3">
               <div className="grid grid-cols-2 gap-3">
                 <label className="field-label">Date (Hargeisa)<input type="date" required value={trackedEdit?.booking_date || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, booking_date: event.target.value }))} className="field mt-1" /></label>
