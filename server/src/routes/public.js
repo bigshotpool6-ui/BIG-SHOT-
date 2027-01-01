@@ -34,9 +34,106 @@ router.get("/bookings/:id", async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin
       .from("bookings")
-      .select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status")
+      .select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status, session_status")
       .eq("id", id.data).single();
     if (error?.code === "PGRST116") return res.status(404).json({ error: "Booking not found." });
+    if (error) throw error;
+    res.set("Cache-Control", "no-store").json({ booking: data });
+  } catch (error) { next(error); }
+});
+
+const bookingModificationSchema = z.object({
+  booking_date: z.string(),
+  start_time: z.string(),
+  duration_hours: z.number().int(),
+});
+
+router.patch("/bookings/:id", async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) return res.status(400).json({ error: "Invalid booking." });
+  const parsed = bookingModificationSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "A valid date, start time, and duration are required." });
+  const changes = parsed.data;
+  try {
+    const { data: existing, error: existingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, status, session_status")
+      .eq("id", id.data).single();
+    if (existingError?.code === "PGRST116") return res.status(404).json({ error: "Booking not found." });
+    if (existingError) throw existingError;
+    if (!["Pending", "Confirmed"].includes(existing.status)) {
+      return res.status(409).json({ error: "This booking can no longer be modified." });
+    }
+    if (existing.booking_type === "Open" && existing.session_status === "Active") {
+      return res.status(409).json({ error: "An active Open Table session cannot be modified." });
+    }
+    const updatedBooking = {
+      ...existing,
+      ...changes,
+      duration_hours: existing.booking_type === "Open" ? 1 : changes.duration_hours,
+    };
+    const windowError = validateBookingWindow(updatedBooking);
+    if (windowError) return res.status(400).json({ error: windowError });
+    const [{ data: settings, error: settingsError }, { data: conflicts, error: conflictsError }] = await Promise.all([
+      supabaseAdmin.from("hall_settings").select("hourly_rate_usd, hourly_rate_slsh").eq("id", true).single(),
+      supabaseAdmin.from("bookings")
+        .select("id, table_id, start_time, duration_hours, booking_type, session_status, status")
+        .eq("booking_date", updatedBooking.booking_date)
+        .in("status", ["Pending", "Confirmed"]),
+    ]);
+    if (settingsError) throw settingsError;
+    if (conflictsError) throw conflictsError;
+    const activeSessions = await supabaseAdmin.from("bookings")
+      .select("id, table_id, start_time, duration_hours, booking_type, session_status, status")
+      .eq("table_id", existing.table_id)
+      .eq("booking_type", "Open")
+      .eq("session_status", "Active")
+      .eq("status", "Confirmed");
+    if (activeSessions.error) throw activeSessions.error;
+    const hourlyRate = existing.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
+    if (hourlyRate === null) return res.status(400).json({ error: "Pricing is not configured for this booking." });
+    const totalAmount = Number((Number(hourlyRate) * updatedBooking.duration_hours).toFixed(2));
+    if (bookingOverlaps(
+      [...conflicts.data, ...activeSessions.data].filter((booking) => booking.id !== id.data),
+      existing.table_id,
+      updatedBooking.start_time,
+      updatedBooking.duration_hours,
+      existing.booking_type,
+    )) {
+      return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
+    }
+    const { data, error } = await supabaseAdmin.from("bookings").update({
+      booking_date: updatedBooking.booking_date,
+      start_time: updatedBooking.start_time,
+      duration_hours: updatedBooking.duration_hours,
+      total_amount: totalAmount,
+      deposit_amount: existing.booking_type === "Open" ? totalAmount : null,
+    }).eq("id", id.data).select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status, session_status").single();
+    if (error?.code === "23P01") return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
+    if (error?.code === "22023") return res.status(409).json({ error: "The table availability or price changed. Please refresh and try again." });
+    if (error) throw error;
+    res.set("Cache-Control", "no-store").json({ booking: data });
+  } catch (error) { next(error); }
+});
+
+router.delete("/bookings/:id", async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) return res.status(400).json({ error: "Invalid booking." });
+  try {
+    const { data: existing, error: existingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, status, booking_type, session_status")
+      .eq("id", id.data).single();
+    if (existingError?.code === "PGRST116") return res.status(404).json({ error: "Booking not found." });
+    if (existingError) throw existingError;
+    if (!["Pending", "Confirmed"].includes(existing.status)) {
+      return res.status(409).json({ error: "This booking can no longer be cancelled." });
+    }
+    if (existing.booking_type === "Open" && existing.session_status === "Active") {
+      return res.status(409).json({ error: "An active Open Table session cannot be cancelled from the booking page." });
+    }
+    const { data, error } = await supabaseAdmin.from("bookings").update({ status: "Cancelled" })
+      .eq("id", id.data).select("id, status").single();
     if (error) throw error;
     res.set("Cache-Control", "no-store").json({ booking: data });
   } catch (error) { next(error); }
@@ -122,7 +219,7 @@ router.post("/bookings", async (req, res, next) => {
       total_amount: expectedTotal,
       deposit_amount: booking.booking_type === "Open" ? expectedTotal : null,
       status: "Pending",
-    }).select("id, status, total_amount, currency, booking_type, deposit_amount").single();
+    }).select("id, table_id, booking_date, start_time, duration_hours, status, total_amount, currency, booking_type, deposit_amount, payment_method").single();
     if (error?.code === "23P01") return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     if (error?.code === "22023") return res.status(409).json({ error: "The table availability or price changed. Please refresh and try again." });
     if (error) throw error;

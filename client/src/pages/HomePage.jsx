@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUpRight, CircleCheck, CircleDot, Clock3, ShieldCheck } 
 import { apiRequest } from "../lib/api.js";
 import { BOOKING_CONFLICT_MESSAGE, bookingOverlaps, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
 import {
+  formatHargeisaDate,
   formatHargeisaTime,
   getHargeisaDateTime,
   getUpcomingHargeisaHourSlots,
@@ -32,6 +33,10 @@ export default function HomePage() {
   const [time, setTime] = useState(() => getHargeisaDateTime().time);
   const [duration, setDuration] = useState(1);
   const [bookingType, setBookingType] = useState("Fixed");
+  const [editingBooking, setEditingBooking] = useState(false);
+  const [bookingEdit, setBookingEdit] = useState(null);
+  const [bookingActionBusy, setBookingActionBusy] = useState(false);
+  const [bookingActionError, setBookingActionError] = useState("");
   const hargeisaNow = getHargeisaDateTime(clock);
   const startTimeIsPast = isHargeisaStartTimePast(date, time, clock);
   const upcomingSlots = getUpcomingHargeisaHourSlots(clock);
@@ -76,7 +81,7 @@ export default function HomePage() {
   }, [tables, selected]);
 
   useEffect(() => {
-    if (!trackedBooking?.id || trackedBooking.status === "Confirmed" || trackedBooking.status === "Cancelled" || trackedBooking.status === "Completed") return undefined;
+    if (!trackedBooking?.id || trackedBooking.status === "Cancelled" || trackedBooking.status === "Completed") return undefined;
     let active = true;
     const poll = async () => {
       try {
@@ -95,6 +100,55 @@ export default function HomePage() {
       window.clearInterval(timer);
     };
   }, [trackedBooking?.id, trackedBooking?.status]);
+
+  function startBookingEdit() {
+    setBookingEdit({
+      booking_date: trackedBooking.booking_date,
+      start_time: trackedBooking.start_time,
+      duration_hours: trackedBooking.duration_hours,
+    });
+    setBookingActionError("");
+    setEditingBooking(true);
+  }
+
+  async function saveBookingEdit(event) {
+    event.preventDefault();
+    setBookingActionBusy(true);
+    setBookingActionError("");
+    try {
+      const result = await apiRequest(`/api/bookings/${trackedBooking.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(bookingEdit),
+      });
+      setTrackedBooking(result.booking);
+      sessionStorage.setItem("bigshot:booking", JSON.stringify(result.booking));
+      setEditingBooking(false);
+      setNotice("Booking updated. Your new time is saved.");
+      await refresh();
+    } catch (reason) {
+      setBookingActionError(reason.message || "The booking could not be updated.");
+    } finally {
+      setBookingActionBusy(false);
+    }
+  }
+
+  async function cancelTrackedBooking() {
+    if (!window.confirm("Cancel this booking? The table will become available again.")) return;
+    setBookingActionBusy(true);
+    setBookingActionError("");
+    try {
+      await apiRequest(`/api/bookings/${trackedBooking.id}`, { method: "DELETE" });
+      sessionStorage.removeItem("bigshot:booking");
+      setTrackedBooking(null);
+      setEditingBooking(false);
+      setNotice("Booking cancelled. The table is available again.");
+      await refresh();
+    } catch (reason) {
+      setBookingActionError(reason.message || "The booking could not be cancelled.");
+    } finally {
+      setBookingActionBusy(false);
+    }
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
@@ -205,9 +259,36 @@ export default function HomePage() {
           <p className="hidden items-center gap-2 text-xs text-muted md:flex"><span className="h-2 w-2 rounded-full bg-lime" /> Available <span className="ml-3 h-2 w-2 rounded-full bg-white/25" /> Unavailable</p>
         </div>
         {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
-        {trackedBooking && <div role="status" className={`mb-5 rounded-xl border px-4 py-3 text-sm ${trackedBooking.status === "Confirmed" ? "border-lime/30 bg-lime/10 text-lime" : "border-white/10 bg-panel text-muted"}`}>
-          <strong>{trackedBooking.status === "Confirmed" ? "Confirmed" : trackedBooking.status === "Cancelled" ? "Cancelled" : trackedBooking.status === "Completed" ? "Completed" : "Pending owner confirmation"}</strong>
-          <span className="ml-2">· Booking status updates automatically.</span>
+        {trackedBooking && <div role="status" className={`mb-5 rounded-2xl border p-4 text-sm ${trackedBooking.status === "Confirmed" ? "border-lime/30 bg-lime/10" : "border-white/10 bg-panel"}`}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className={`font-bold ${trackedBooking.status === "Confirmed" ? "text-lime" : "text-white"}`}>
+                {trackedBooking.status === "Confirmed" ? "Confirmed" : trackedBooking.status === "Cancelled" ? "Cancelled" : trackedBooking.status === "Completed" ? "Completed" : "Pending owner confirmation"}
+              </p>
+              {trackedBooking.booking_date && trackedBooking.start_time && <p className="mt-1 text-muted">
+                {formatHargeisaDate(trackedBooking.booking_date, { weekday: "short", month: "short", day: "numeric" })}
+                <span className="mx-2 text-white/20">·</span>
+                <span className="tabular-nums">{trackedBooking.start_time}</span>
+                {trackedBooking.booking_type !== "Open" && <><span className="mx-2 text-white/20">·</span>{trackedBooking.duration_hours}h</>}
+              </p>}
+            </div>
+            {["Pending", "Confirmed"].includes(trackedBooking.status) && !editingBooking && <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={startBookingEdit} className="min-h-10 rounded-xl border border-lime/30 px-4 font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>
+              <button type="button" disabled={bookingActionBusy} onClick={cancelTrackedBooking} className="min-h-10 rounded-xl border border-red-300/30 px-4 font-bold text-red-200 transition hover:bg-red-300/10 disabled:opacity-50">Cancel Booking</button>
+            </div>}
+          </div>
+          {editingBooking && <form onSubmit={saveBookingEdit} className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
+            <label className="field-label">Date (Hargeisa)<input type="date" required min={hargeisaNow.date} value={bookingEdit?.booking_date || ""} onChange={(event) => setBookingEdit((current) => ({ ...current, booking_date: event.target.value }))} className="field mt-1" /></label>
+            <label className="field-label">Start time (UTC+3)<input type="time" required value={bookingEdit?.start_time || ""} onChange={(event) => setBookingEdit((current) => ({ ...current, start_time: event.target.value }))} className="field mt-1" /></label>
+            {trackedBooking.booking_type === "Open"
+              ? <p className="self-end pb-2 text-xs text-muted">Open Table · 1-hour deposit</p>
+              : <label className="field-label">Duration<select value={bookingEdit?.duration_hours || 1} onChange={(event) => setBookingEdit((current) => ({ ...current, duration_hours: Number(event.target.value) }))} className="field mt-1">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>}
+            <div className="flex flex-wrap gap-2 sm:col-span-3">
+              <button type="submit" disabled={bookingActionBusy} className="min-h-10 rounded-xl bg-lime px-4 font-bold text-ink disabled:opacity-50">{bookingActionBusy ? "Saving…" : "Save Changes"}</button>
+              <button type="button" disabled={bookingActionBusy} onClick={() => setEditingBooking(false)} className="min-h-10 rounded-xl border border-white/10 px-4 font-bold text-white hover:border-white/30 disabled:opacity-50">Close</button>
+            </div>
+          </form>}
+          {bookingActionError && <p role="alert" className="mt-3 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-red-200">{bookingActionError}</p>}
         </div>}
         {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
