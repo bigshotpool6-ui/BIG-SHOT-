@@ -109,6 +109,9 @@ export default function HomePage() {
     });
     setBookingActionError("");
     setEditingBooking(true);
+    window.requestAnimationFrame(() => {
+      document.getElementById("tracked-booking")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   }
 
   async function saveBookingEdit(event) {
@@ -259,7 +262,7 @@ export default function HomePage() {
           <p className="hidden items-center gap-2 text-xs text-muted md:flex"><span className="h-2 w-2 rounded-full bg-lime" /> Available <span className="ml-3 h-2 w-2 rounded-full bg-white/25" /> Unavailable</p>
         </div>
         {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
-        {trackedBooking && <div role="status" className={`mb-5 rounded-2xl border p-4 text-sm ${trackedBooking.status === "Confirmed" ? "border-lime/30 bg-lime/10" : "border-white/10 bg-panel"}`}>
+        {trackedBooking && <div id="tracked-booking" role="status" className={`mb-5 rounded-2xl border p-4 text-sm ${trackedBooking.status === "Confirmed" ? "border-lime/30 bg-lime/10" : "border-white/10 bg-panel"}`}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <p className={`font-bold ${trackedBooking.status === "Confirmed" ? "text-lime" : "text-white"}`}>
@@ -319,6 +322,8 @@ export default function HomePage() {
                 !startTimeIsPast &&
                 (bookingType === "Open" || timeToMinutes(time) + duration * 60 <= 24 * 60) &&
                 !bookingOverlaps(bookings, table.id, time, bookingType === "Open" ? 1 : duration, bookingType);
+              const hasTrackedBooking = ["Pending", "Confirmed"].includes(trackedBooking?.status) &&
+                trackedBooking.table_id === table.id;
               const reason = startTimeIsPast ? "Start time has passed" : table.walk_in_occupied ? "Occupied for walk-in" : table.status === "Maintenance" ? "Under maintenance" : "Booked for this time";
               return (
                 <article key={table.id} className={`table-card group relative flex min-h-56 flex-col overflow-hidden rounded-2xl border p-5 transition duration-200 md:p-6 ${isAvailable ? "border-white/[.08] bg-panel hover:-translate-y-1 hover:border-lime/40 hover:bg-[#1d211b]" : "border-white/[.06] bg-panel/60"}`} style={{ animationDelay: `${index * 45}ms` }}>
@@ -333,9 +338,16 @@ export default function HomePage() {
                     <p><span className="tabular-nums">{settings ? formatCurrency(settings.hourly_rate_usd, "USD") : "—"}</span><span className="text-xs"> / hr</span></p>
                     {settings?.hourly_rate_slsh !== null && settings?.hourly_rate_slsh !== undefined && <p className="text-xs"><span className="tabular-nums">{formatCurrency(settings.hourly_rate_slsh, "SLSH")}</span> / hr</p>}
                   </div>
-                  <button disabled={!isAvailable} onClick={() => setSelected(table)} className="mt-5 flex min-h-12 w-full items-center justify-between rounded-xl border border-white/10 bg-white/[.025] px-3 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-lime hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 md:min-h-10 md:text-xs" aria-label={`Reserve ${table.name}`}>
-                    {isAvailable ? "Reserve table" : "Unavailable"}<ArrowUpRight size={16} />
-                  </button>
+                  {hasTrackedBooking ? (
+                    <div className="mt-5 grid grid-cols-2 gap-2">
+                      <button type="button" onClick={startBookingEdit} className="flex min-h-12 items-center justify-center rounded-xl border border-lime/30 px-2 text-xs font-bold text-lime transition hover:bg-lime hover:text-ink md:min-h-10">Modify Time</button>
+                      <button type="button" disabled={bookingActionBusy} onClick={cancelTrackedBooking} className="flex min-h-12 items-center justify-center rounded-xl border border-red-300/30 px-2 text-xs font-bold text-red-200 transition hover:bg-red-300/10 disabled:opacity-50 md:min-h-10">Cancel Booking</button>
+                    </div>
+                  ) : (
+                    <button disabled={!isAvailable} onClick={() => setSelected(table)} className="mt-5 flex min-h-12 w-full items-center justify-between rounded-xl border border-white/10 bg-white/[.025] px-3 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-lime hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 md:min-h-10 md:text-xs" aria-label={`Reserve ${table.name}`}>
+                      {isAvailable ? "Reserve table" : "Unavailable"}<ArrowUpRight size={16} />
+                    </button>
+                  )}
                 </article>
               );
             })}
