@@ -377,11 +377,13 @@ export default function HomePage() {
         onClose={() => setSelected(null)}
         onBooked={createBooking}
         trackedBooking={trackedBooking}
-        onModifyTrackedBooking={() => {
-          setSelected(null);
-          startBookingEdit();
-        }}
         onCancelTrackedBooking={cancelTrackedBooking}
+        onTrackedBookingUpdated={(booking) => {
+          setTrackedBooking(booking);
+          sessionStorage.setItem("bigshot:booking", JSON.stringify(booking));
+          setNotice("Booking updated. Your new time is saved.");
+          refresh();
+        }}
       />}
     </main>
   );

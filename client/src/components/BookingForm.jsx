@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Phone, Smartphone } from "lucide-react";
 import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
 import { formatHargeisaDate, isHargeisaStartTimePast } from "../../../shared/time.js";
+import { apiRequest } from "../lib/api.js";
 
 const paymentOptions = [
   { id: "Zaad" },
@@ -18,8 +19,8 @@ export default function BookingForm({
   onClose,
   onBooked,
   trackedBooking,
-  onModifyTrackedBooking,
   onCancelTrackedBooking,
+  onTrackedBookingUpdated,
 }) {
   const checkoutKey = "bigshot:checkout";
   const [checkout, setCheckout] = useState(() => {
@@ -41,6 +42,9 @@ export default function BookingForm({
   const formRef = useRef(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingTrackedBooking, setEditingTrackedBooking] = useState(false);
+  const [trackedEdit, setTrackedEdit] = useState(null);
+  const [trackedEditError, setTrackedEditError] = useState("");
   const duration = bookingType === "Open" ? 1 : slot.duration;
   const startTimeIsPast = isHargeisaStartTimePast(slot.date, slot.time, now);
   const unavailableMessage = startTimeIsPast
@@ -64,6 +68,34 @@ export default function BookingForm({
   const ussdHref = dialDetails?.href || null;
   const hasTrackedBooking = ["Pending", "Confirmed"].includes(trackedBooking?.status) &&
     (trackedBooking.table_id === table.id || checkout?.booking_id === trackedBooking.id);
+
+  function beginTrackedBookingEdit() {
+    setTrackedEdit({
+      booking_date: trackedBooking.booking_date,
+      start_time: trackedBooking.start_time,
+      duration_hours: trackedBooking.duration_hours,
+    });
+    setTrackedEditError("");
+    setEditingTrackedBooking(true);
+  }
+
+  async function saveTrackedBookingEdit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setTrackedEditError("");
+    try {
+      const result = await apiRequest(`/api/bookings/${trackedBooking.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(trackedEdit),
+      });
+      setEditingTrackedBooking(false);
+      onTrackedBookingUpdated?.(result.booking);
+    } catch (reason) {
+      setTrackedEditError(reason.message || "The booking could not be updated.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     sessionStorage.setItem(checkoutKey, JSON.stringify({
@@ -198,7 +230,19 @@ export default function BookingForm({
               </div>
             </div>
             {bookingType === "Open" && <p className="mt-2 text-[11px] leading-4 text-muted md:mt-3 md:text-xs md:leading-5">The hall will record your final total when play ends.</p>}
-            {hasTrackedBooking && <button type="button" onClick={onModifyTrackedBooking} className="mt-3 min-h-10 w-full rounded-xl border border-lime/30 px-4 text-sm font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>}
+            {hasTrackedBooking && !editingTrackedBooking && <button type="button" onClick={beginTrackedBookingEdit} className="mt-3 min-h-10 w-full rounded-xl border border-lime/30 px-4 text-sm font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>}
+            {hasTrackedBooking && editingTrackedBooking && <form onSubmit={saveTrackedBookingEdit} className="mt-3 grid gap-3 border-t border-white/10 pt-3">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="field-label">Date (Hargeisa)<input type="date" required value={trackedEdit?.booking_date || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, booking_date: event.target.value }))} className="field mt-1" /></label>
+                <label className="field-label">Start time (UTC+3)<input type="time" required value={trackedEdit?.start_time || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, start_time: event.target.value }))} className="field mt-1" /></label>
+              </div>
+              {trackedBooking.booking_type !== "Open" && <label className="field-label">Duration<select value={trackedEdit?.duration_hours || 1} onChange={(event) => setTrackedEdit((current) => ({ ...current, duration_hours: Number(event.target.value) }))} className="field mt-1">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>}
+              {trackedEditError && <p role="alert" className="text-sm text-red-300">{trackedEditError}</p>}
+              <div className="grid grid-cols-2 gap-2">
+                <button type="submit" disabled={busy} className="min-h-10 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-50">{busy ? "Saving…" : "Save Changes"}</button>
+                <button type="button" disabled={busy} onClick={() => setEditingTrackedBooking(false)} className="min-h-10 rounded-xl border border-white/10 px-3 text-sm font-bold text-white">Close</button>
+              </div>
+            </form>}
           </div>
           <div className="grid gap-3 md:order-1 md:grid-cols-2">
             <label className="field-label">Your name
