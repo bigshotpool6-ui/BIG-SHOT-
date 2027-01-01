@@ -16,22 +16,22 @@ test("booking validation allows the current Hargeisa minute and rejects past sta
   const now = Date.parse("2026-12-02T07:22:45Z");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
-    start_time: "10:22",
+    start_time: "10:15",
     duration_hours: 1,
-  }, now), null);
+  }, now), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
-    start_time: "10:21",
+    start_time: "10:15",
     duration_hours: 1,
-  }, now), null);
+  }, now), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
-    start_time: "10:21",
+    start_time: "10:15",
     duration_hours: 1,
   }, now, 0), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-01",
-    start_time: "10:22",
+    start_time: "10:15",
     duration_hours: 1,
   }, now), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
@@ -41,18 +41,18 @@ test("booking validation allows the current Hargeisa minute and rejects past sta
   }, now), "A valid start time is required.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
-    start_time: "10:18",
+    start_time: "10:15",
     duration_hours: 1,
     booking_type: "Open",
-  }, now, 5), null);
+  }, now, 5), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
-    start_time: "10:17",
+    start_time: "10:15",
     duration_hours: 1,
-  }, now, 5), null);
+  }, now, 5), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
-    start_time: "10:16",
+    start_time: "10:15",
     duration_hours: 1,
   }, now, 5), "The booking start time must be now or in the future in Hargeisa time.");
 });

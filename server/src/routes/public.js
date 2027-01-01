@@ -82,7 +82,22 @@ router.patch("/bookings/:id", async (req, res, next) => {
         .in("status", ["Pending", "Confirmed"]),
     ]);
     if (settingsError) throw settingsError;
-    if (conflictsError) throw conflictsError;
+    if (conflictsError) {
+      console.error("Failed to load booking conflicts for PATCH:", {
+        bookingId: id.data,
+        code: conflictsError.code,
+        message: conflictsError.message,
+        details: conflictsError.details,
+      });
+      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
+    }
+    if (!Array.isArray(conflicts.data)) {
+      console.error("Booking conflict query returned invalid data:", {
+        bookingId: id.data,
+        dataType: typeof conflicts.data,
+      });
+      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
+    }
     const activeSessions = await supabaseAdmin.from("bookings")
       .select("id, table_id, start_time, duration_hours, booking_type, session_status, status")
       .eq("table_id", existing.table_id)

@@ -8,6 +8,7 @@ import {
   getUssdFormat,
   intervalsOverlap,
   isValidUssdFormat,
+  normalizeStartTimeToQuarterHour,
   timeToMinutes,
 } from "./booking.js";
 
@@ -21,6 +22,12 @@ test("time parser accepts database and form time values and rejects invalid inpu
   assert.equal(timeToMinutes("08:30"), 510);
   assert.equal(timeToMinutes("08:30:00"), 510);
   assert.equal(timeToMinutes("25:00"), null);
+});
+
+test("start times round to 15-minute increments", () => {
+  assert.equal(normalizeStartTimeToQuarterHour("09:13"), "09:15");
+  assert.equal(normalizeStartTimeToQuarterHour("09:07"), "09:00");
+  assert.equal(normalizeStartTimeToQuarterHour("23:59"), "23:45");
 });
 
 test("availability considers only active bookings on the selected table", () => {

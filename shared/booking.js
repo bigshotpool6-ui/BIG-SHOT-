@@ -2,8 +2,17 @@ export function timeToMinutes(time) {
   if (typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)) {
     return null;
   }
+
   const [hours, minutes] = time.split(":").map(Number);
   return hours * 60 + minutes;
+}
+
+export function normalizeStartTimeToQuarterHour(time) {
+  const minutes = timeToMinutes(time);
+  if (minutes === null) return null;
+  const rounded = Math.round(minutes / 15) * 15;
+  if (rounded >= 24 * 60) return "23:45";
+  return `${String(Math.floor(rounded / 60)).padStart(2, "0")}:${String(rounded % 60).padStart(2, "0")}`;
 }
 
 export function intervalsOverlap(startA, durationA, startB, durationB) {
