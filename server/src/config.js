@@ -14,4 +14,5 @@ export const config = {
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY || "",
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || "",
   vapidSubject: process.env.VAPID_SUBJECT || "",
+  bookingStartGraceMinutes: Number(process.env.BOOKING_START_GRACE_MINUTES || 10),
 };

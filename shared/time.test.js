@@ -36,6 +36,7 @@ test("booking start validation accepts the current Hargeisa minute but rejects p
   assert.equal(isHargeisaStartTimePast("2026-12-29", "19:22", now), false);
   assert.equal(isHargeisaStartTimePast("2026-02-31", "19:22", now), true);
   assert.equal(isHargeisaStartTimePast("2026-12-28", "19:22:01", now), true);
+  assert.equal(isHargeisaStartTimePast("2026-12-28", "19:12", now, 10), false);
 });
 
 test("booking end timestamps and upcoming hour slots use Hargeisa wall time", () => {

@@ -38,7 +38,13 @@ export default function HomePage() {
   const [bookingActionBusy, setBookingActionBusy] = useState(false);
   const [bookingActionError, setBookingActionError] = useState("");
   const hargeisaNow = getHargeisaDateTime(clock);
-  const startTimeIsPast = isHargeisaStartTimePast(date, time, clock);
+  const openTableGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 10);
+  const startTimeIsPast = isHargeisaStartTimePast(
+    date,
+    time,
+    clock,
+    bookingType === "Open" ? openTableGraceMinutes : 0,
+  );
   const upcomingSlots = getUpcomingHargeisaHourSlots(clock);
 
   const refresh = useCallback(async () => {
@@ -173,7 +179,12 @@ export default function HomePage() {
   ).length, [tables, bookings, time, duration, bookingType, startTimeIsPast]);
 
   async function createBooking(booking) {
-    if (isHargeisaStartTimePast(booking.booking_date, booking.start_time)) {
+    if (isHargeisaStartTimePast(
+      booking.booking_date,
+      booking.start_time,
+      Date.now(),
+      booking.booking_type === "Open" ? openTableGraceMinutes : 0,
+    )) {
       throw new Error("The selected start time has already passed in Hargeisa time.");
     }
     const [tableResult, availability, settingsResult] = await Promise.all([
@@ -195,7 +206,12 @@ export default function HomePage() {
     if (Number(booking.total_amount.toFixed(2)) !== currentTotal) {
       throw new Error("The price changed. Please review the updated total and try again.");
     }
-    if (isHargeisaStartTimePast(booking.booking_date, booking.start_time)) {
+    if (isHargeisaStartTimePast(
+      booking.booking_date,
+      booking.start_time,
+      Date.now(),
+      booking.booking_type === "Open" ? openTableGraceMinutes : 0,
+    )) {
       throw new Error("The selected start time has already passed in Hargeisa time.");
     }
     const result = await apiRequest("/api/bookings", { method: "POST", body: JSON.stringify(booking) });

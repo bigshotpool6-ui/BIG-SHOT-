@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { bookingOverlaps, BOOKING_CONFLICT_MESSAGE } from "../../../shared/booking.js";
 import { isValidISODate, validateBookingWindow } from "../booking-time.js";
+import { config } from "../config.js";
 import { supabaseAdmin } from "../supabase.js";
 
 const router = Router();
@@ -73,7 +74,11 @@ router.patch("/bookings/:id", async (req, res, next) => {
       ...changes,
       duration_hours: changes.booking_type === "Open" ? 1 : changes.duration_hours,
     };
-    const windowError = validateBookingWindow(updatedBooking);
+    const windowError = validateBookingWindow(
+      updatedBooking,
+      Date.now(),
+      updatedBooking.booking_type === "Open" ? config.bookingStartGraceMinutes : 0,
+    );
     if (windowError) return res.status(400).json({ error: windowError });
     const [{ data: settings, error: settingsError }, { data: conflicts, error: conflictsError }] = await Promise.all([
       supabaseAdmin.from("hall_settings").select("hourly_rate_usd, hourly_rate_slsh").eq("id", true).single(),
@@ -99,7 +104,7 @@ router.patch("/bookings/:id", async (req, res, next) => {
       existing.table_id,
       updatedBooking.start_time,
       updatedBooking.duration_hours,
-      existing.booking_type,
+      updatedBooking.booking_type,
     )) {
       return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     }
@@ -185,7 +190,11 @@ router.post("/bookings", async (req, res, next) => {
   const parsed = bookingSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid booking details." });
   const booking = parsed.data;
-  const windowError = validateBookingWindow(booking);
+  const windowError = validateBookingWindow(
+    booking,
+    Date.now(),
+    booking.booking_type === "Open" ? config.bookingStartGraceMinutes : 0,
+  );
   if (windowError) return res.status(400).json({ error: windowError });
   try {
     const [{ data: table, error: tableError }, { data: existing, error: bookingsError }] = await Promise.all([
@@ -218,7 +227,11 @@ router.post("/bookings", async (req, res, next) => {
     if (bookingOverlaps([...existing, ...activeSessions], booking.table_id, booking.start_time, booking.duration_hours, booking.booking_type)) {
       return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     }
-    const finalWindowError = validateBookingWindow(booking);
+    const finalWindowError = validateBookingWindow(
+      booking,
+      Date.now(),
+      booking.booking_type === "Open" ? config.bookingStartGraceMinutes : 0,
+    );
     if (finalWindowError) return res.status(400).json({ error: finalWindowError });
     const { data, error } = await supabaseAdmin.from("bookings").insert({
       ...booking,

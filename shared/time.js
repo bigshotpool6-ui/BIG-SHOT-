@@ -61,10 +61,11 @@ export function hargeisaDateTimeToEpoch(date, time) {
   return Number.NaN;
 }
 
-export function isHargeisaStartTimePast(date, time, now = Date.now()) {
+export function isHargeisaStartTimePast(date, time, now = Date.now(), graceMinutes = 0) {
   const start = hargeisaDateTimeToEpoch(date, time);
   if (!Number.isFinite(start)) return true;
-  return start < Math.floor(now / 60_000) * 60_000;
+  const graceMs = Math.max(0, Number(graceMinutes) || 0) * 60_000;
+  return start < Math.floor((now - graceMs) / 60_000) * 60_000;
 }
 
 export function getHargeisaBookingEndEpoch(date, time, durationHours) {

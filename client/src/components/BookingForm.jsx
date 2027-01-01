@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Phone, Smartphone } from "lucide-react";
 import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
-import { formatHargeisaDate, isHargeisaStartTimePast } from "../../../shared/time.js";
+import { formatHargeisaDate, getHargeisaDateTime, isHargeisaStartTimePast } from "../../../shared/time.js";
 import { apiRequest } from "../lib/api.js";
 
 const paymentOptions = [
@@ -52,7 +52,13 @@ export default function BookingForm({
   });
   const [draftBookingType, setDraftBookingType] = useState(bookingType);
   const duration = draftBookingType === "Open" ? 1 : draftSlot.duration;
-  const startTimeIsPast = isHargeisaStartTimePast(draftSlot.date, draftSlot.time, now);
+  const openTableGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 10);
+  const startTimeIsPast = isHargeisaStartTimePast(
+    draftSlot.date,
+    draftSlot.time,
+    now,
+    draftBookingType === "Open" ? openTableGraceMinutes : 0,
+  );
   const unavailableMessage = startTimeIsPast
     ? "This start time has already passed in Hargeisa time."
     : "This table is already booked for the selected time slot.";
@@ -89,6 +95,15 @@ export default function BookingForm({
     });
     setTrackedEditError("");
     setEditingTrackedBooking(true);
+  }
+
+  function useCurrentHargeisaTime() {
+    const current = getHargeisaDateTime();
+    setTrackedEdit((currentEdit) => ({
+      ...currentEdit,
+      booking_date: current.date,
+      start_time: current.time,
+    }));
   }
 
   async function saveTrackedBookingEdit(event) {
@@ -188,7 +203,12 @@ export default function BookingForm({
       setError(unavailableMessage);
       return;
     }
-    if (isHargeisaStartTimePast(draftSlot.date, draftSlot.time)) {
+    if (isHargeisaStartTimePast(
+      draftSlot.date,
+      draftSlot.time,
+      Date.now(),
+      draftBookingType === "Open" ? openTableGraceMinutes : 0,
+    )) {
       setError("This start time has already passed in Hargeisa time.");
       return;
     }
@@ -272,6 +292,7 @@ export default function BookingForm({
               }))} className="field mt-1"><option value="Fixed">Fixed time</option><option value="Open">Open Table</option></select></label>
               {trackedEdit?.booking_type !== "Open" && <label className="field-label">Duration<select value={trackedEdit?.duration_hours || 1} onChange={(event) => setTrackedEdit((current) => ({ ...current, duration_hours: Number(event.target.value) }))} className="field mt-1">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>}
               {trackedEditError && <p role="alert" className="text-sm text-red-300">{trackedEditError}</p>}
+              {startTimeIsPast && <button type="button" onClick={useCurrentHargeisaTime} className="min-h-10 rounded-xl border border-white/10 px-3 text-sm font-bold text-white">Use current Hargeisa time</button>}
               <div className="grid grid-cols-2 gap-2">
                 <button type="submit" disabled={busy} className="min-h-10 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-50">{busy ? "Saving…" : "Save Changes"}</button>
                 <button type="button" disabled={busy} onClick={() => setEditingTrackedBooking(false)} className="min-h-10 rounded-xl border border-white/10 px-3 text-sm font-bold text-white">Close</button>

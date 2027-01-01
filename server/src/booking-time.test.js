@@ -34,4 +34,10 @@ test("booking validation allows the current Hargeisa minute and rejects past sta
     start_time: "10:22:30",
     duration_hours: 1,
   }, now), "A valid start time is required.");
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-02",
+    start_time: "10:12",
+    duration_hours: 1,
+    booking_type: "Open",
+  }, now, 10), null);
 });

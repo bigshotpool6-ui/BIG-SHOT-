@@ -10,6 +10,7 @@ export function isValidISODate(date) {
 export function validateBookingWindow(
   { booking_date: date, start_time: startTime, duration_hours: duration, booking_type: bookingType },
   now = Date.now(),
+  graceMinutes = 0,
 ) {
   if (!isValidISODate(date)) {
     return "A valid booking date is required.";
@@ -23,7 +24,7 @@ export function validateBookingWindow(
   }
   if (bookingType === "Open" && duration !== 1) return "Open Table bookings require a 1-hour deposit.";
   if (bookingType !== "Open" && start + duration * 60 > 24 * 60) return "The booking must end by midnight.";
-  if (isHargeisaStartTimePast(date, startTime, now)) {
+  if (isHargeisaStartTimePast(date, startTime, now, graceMinutes)) {
     return "The booking start time must be now or in the future in Hargeisa time.";
   }
   return null;
