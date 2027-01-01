@@ -99,6 +99,7 @@ function AdminPageContent() {
   const [tables, setTables] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [revenueSummary, setRevenueSummary] = useState(null);
+  const [revenueBreakdown, setRevenueBreakdown] = useState(null);
   const [lifetimeRevenue, setLifetimeRevenue] = useState(null);
   const [lifetimeOpen, setLifetimeOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
@@ -186,6 +187,7 @@ function AdminPageContent() {
       setSettings(settingsResult.settings);
       setActiveSessions(activeResult.sessions);
       setRevenueSummary(revenueResult.summary);
+      setRevenueBreakdown(revenueResult.breakdown);
       setLifetimeRevenue(lifetimeResult);
       setSettingsDraft({
         ...settingsResult.settings,
@@ -693,6 +695,13 @@ function AdminPageContent() {
               </div>
             </div>)}
           </div> : <p className="mt-4 text-sm text-muted">Revenue summary could not be loaded.</p>}
+          {revenueSummary && <p className="mt-3 text-xs text-muted">Includes confirmed sales and paid Open Table deposits.</p>}
+          {revenueBreakdown?.completed && <div className="mt-3 flex flex-wrap gap-4 text-xs text-muted">
+            <span>Final/completed total today:</span>
+            {["USD", "SLSH"].map((currency) => <span key={currency} className="tabular-nums font-bold text-white">
+              {currency} {formatCurrency(revenueBreakdown.completed[currency].Zaad + revenueBreakdown.completed[currency].eDahab + revenueBreakdown.completed[currency].Cash, currency)}
+            </span>)}
+          </div>}
         </section>
         <section className="mb-10">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">

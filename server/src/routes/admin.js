@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { isValidISODate } from "../booking-time.js";
 import { DEFAULT_USSD_FORMATS, isValidUssdFormat } from "../../../shared/booking.js";
 import { getHargeisaBookingEndEpoch } from "../../../shared/time.js";
+import { buildRevenueSummary } from "../revenue-summary.js";
 
 const router = Router();
 router.use(requireOwner);
@@ -520,36 +521,26 @@ router.get("/revenue", async (req, res, next) => {
     }
 
     const date = query.data.date;
-    const dayStart = `${date}T00:00:00Z`;
-    const nextDay = new Date(`${date}T00:00:00Z`);
-    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-    const dayEnd = nextDay.toISOString();
-    const [completedBookings, walkIns] = await Promise.all([
+    const [bookingsResult, walkInsResult] = await Promise.all([
       supabaseAdmin.from("bookings")
-        .select("currency, payment_method, total_amount, final_total, status, booking_type")
-        .in("status", ["Completed", "Confirmed"])
-        .or(`booking_date.eq.${date}`),
+        .select("currency, payment_method, total_amount, deposit_amount, final_total, status, booking_type, created_at, session_ended_at")
+        .in("status", ["Completed", "Confirmed"]),
       supabaseAdmin.from("pool_sessions")
-        .select("currency, payment_method, total_amount, deposit_amount, ended_at")
+        .select("currency, payment_method, total_amount, deposit_amount, started_at, ended_at")
         .in("status", ["Active", "Ended"]),
     ]);
-    if (completedBookings.error) throw completedBookings.error;
-    if (walkIns.error) throw walkIns.error;
-    const summary = {
-      USD: { Zaad: 0, eDahab: 0, Cash: 0 },
-      SLSH: { Zaad: 0, eDahab: 0, Cash: 0 },
-    };
-    for (const booking of completedBookings.data) {
-      const amount = booking.booking_type === "Open" ? booking.final_total : booking.total_amount;
-      if (amount === null || booking.status === "Confirmed" && booking.booking_type === "Fixed") continue;
-      summary[booking.currency][booking.payment_method] += Number(amount);
+    if (bookingsResult.error) throw bookingsResult.error;
+    if (walkInsResult.error?.code === "PGRST205") {
+      console.warn("Revenue summary: pool_sessions is unavailable; walk-in revenue was omitted.");
+    } else if (walkInsResult.error) {
+      throw walkInsResult.error;
     }
-    for (const walkIn of walkIns.data) {
-      const collectedAt = walkIn.ended_at ? new Date(walkIn.ended_at).getTime() : Date.now();
-      if (collectedAt < new Date(dayStart).getTime() || collectedAt >= new Date(dayEnd).getTime()) continue;
-      summary[walkIn.currency][walkIn.payment_method] += Number(walkIn.total_amount ?? walkIn.deposit_amount ?? 0);
-    }
-    res.json({ summary });
+    const { summary, breakdown } = buildRevenueSummary(
+      bookingsResult.data,
+      walkInsResult.error ? [] : walkInsResult.data,
+      date,
+    );
+    res.json({ summary, breakdown });
   } catch (error) { next(error); }
 });
 
