@@ -52,12 +52,12 @@ export default function BookingForm({
   });
   const [draftBookingType, setDraftBookingType] = useState(bookingType);
   const duration = draftBookingType === "Open" ? 1 : draftSlot.duration;
-  const openTableGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 10);
+  const bookingStartGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 5);
   const startTimeIsPast = isHargeisaStartTimePast(
     draftSlot.date,
     draftSlot.time,
     now,
-    draftBookingType === "Open" ? openTableGraceMinutes : 0,
+    bookingStartGraceMinutes,
   );
   const unavailableMessage = startTimeIsPast
     ? "This start time has already passed in Hargeisa time."
@@ -207,7 +207,7 @@ export default function BookingForm({
       draftSlot.date,
       draftSlot.time,
       Date.now(),
-      draftBookingType === "Open" ? openTableGraceMinutes : 0,
+      bookingStartGraceMinutes,
     )) {
       setError("This start time has already passed in Hargeisa time.");
       return;

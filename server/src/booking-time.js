@@ -10,7 +10,7 @@ export function isValidISODate(date) {
 export function validateBookingWindow(
   { booking_date: date, start_time: startTime, duration_hours: duration, booking_type: bookingType },
   now = Date.now(),
-  graceMinutes = 0,
+  graceMinutes = 5,
 ) {
   if (!isValidISODate(date)) {
     return "A valid booking date is required.";

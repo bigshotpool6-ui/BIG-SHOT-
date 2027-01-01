@@ -61,7 +61,7 @@ export function hargeisaDateTimeToEpoch(date, time) {
   return Number.NaN;
 }
 
-export function isHargeisaStartTimePast(date, time, now = Date.now(), graceMinutes = 0) {
+export function isHargeisaStartTimePast(date, time, now = Date.now(), graceMinutes = 5) {
   const start = hargeisaDateTimeToEpoch(date, time);
   if (!Number.isFinite(start)) return true;
   const graceMs = Math.max(0, Number(graceMinutes) || 0) * 60_000;

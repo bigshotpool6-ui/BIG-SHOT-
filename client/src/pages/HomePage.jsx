@@ -38,12 +38,12 @@ export default function HomePage() {
   const [bookingActionBusy, setBookingActionBusy] = useState(false);
   const [bookingActionError, setBookingActionError] = useState("");
   const hargeisaNow = getHargeisaDateTime(clock);
-  const openTableGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 10);
+  const bookingStartGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 5);
   const startTimeIsPast = isHargeisaStartTimePast(
     date,
     time,
     clock,
-    bookingType === "Open" ? openTableGraceMinutes : 0,
+    bookingStartGraceMinutes,
   );
   const upcomingSlots = getUpcomingHargeisaHourSlots(clock);
 
@@ -183,7 +183,7 @@ export default function HomePage() {
       booking.booking_date,
       booking.start_time,
       Date.now(),
-      booking.booking_type === "Open" ? openTableGraceMinutes : 0,
+      bookingStartGraceMinutes,
     )) {
       throw new Error("The selected start time has already passed in Hargeisa time.");
     }
@@ -210,7 +210,7 @@ export default function HomePage() {
       booking.booking_date,
       booking.start_time,
       Date.now(),
-      booking.booking_type === "Open" ? openTableGraceMinutes : 0,
+      bookingStartGraceMinutes,
     )) {
       throw new Error("The selected start time has already passed in Hargeisa time.");
     }
