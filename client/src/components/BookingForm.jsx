@@ -246,6 +246,8 @@ export default function BookingForm({
         step: "paid",
         form,
       }));
+      sessionStorage.removeItem(checkoutKey);
+      onClose();
     } catch (reason) {
       setError(reason.message);
     } finally {

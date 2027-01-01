@@ -10,6 +10,7 @@ import {
   isHargeisaStartTimePast,
   normalizeBookingStartGraceMinutes,
 } from "../../../shared/time.js";
+import { buildBookingConfirmation } from "../../../shared/booking-confirmation.js";
 import BookingForm from "../components/BookingForm.jsx";
 import TopBar from "../components/TopBar.jsx";
 
@@ -21,6 +22,13 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [bookingConfirmation, setBookingConfirmation] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem("bigshot:booking-confirmation") || "null");
+    } catch {
+      return null;
+    }
+  });
   const [trackedBooking, setTrackedBooking] = useState(() => {
     try {
       const stored = sessionStorage.getItem("bigshot:booking");
@@ -217,13 +225,19 @@ export default function HomePage() {
     }
     const result = await apiRequest("/api/bookings", { method: "POST", body: JSON.stringify(booking) });
     const nextBooking = { ...result.booking, table_id: booking.table_id };
+    const confirmation = buildBookingConfirmation({
+      ...nextBooking,
+      table_name: currentTable.name,
+      payment_method: booking.payment_method,
+    });
     sessionStorage.setItem("bigshot:booking", JSON.stringify(nextBooking));
+    sessionStorage.setItem("bigshot:booking-confirmation", JSON.stringify(confirmation));
+    sessionStorage.removeItem("bigshot:checkout");
     setTrackedBooking(nextBooking);
+    setBookingConfirmation(confirmation);
     setSelected(null);
     await refresh();
-    setNotice(booking.booking_type === "Open"
-      ? "Payment submitted! Your Open Table booking is pending owner confirmation."
-      : "Payment submitted! Your booking is pending owner confirmation.");
+    setNotice("");
     return nextBooking;
   }
 
@@ -311,6 +325,30 @@ export default function HomePage() {
           {bookingActionError && <p role="alert" className="mt-3 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-red-200">{bookingActionError}</p>}
         </div>}
         {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
+        {bookingConfirmation && <div role="status" className="mb-5 rounded-2xl border border-lime/30 bg-lime/10 p-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="font-bold text-lime">Payment submitted · pending owner confirmation</p>
+              <p className="mt-1 text-sm text-white">
+                {bookingConfirmation.tableName}
+                {bookingConfirmation.reference && <span className="text-muted"> · Reference {bookingConfirmation.reference.slice(0, 8).toUpperCase()}</span>}
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                {bookingConfirmation.bookingType === "Open"
+                  ? "Open Table"
+                  : `${formatHargeisaDate(bookingConfirmation.bookingDate, { weekday: "short", month: "short", day: "numeric" })} · ${bookingConfirmation.startTime} · ${bookingConfirmation.durationHours}h`}
+                <span className="mx-2 text-white/20">·</span>{bookingConfirmation.paymentMethod}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => {
+                sessionStorage.removeItem("bigshot:booking-confirmation");
+                setBookingConfirmation(null);
+              }} className="min-h-10 rounded-xl border border-white/10 px-3 text-xs font-bold text-muted hover:text-white">Dismiss</button>
+              <button type="button" onClick={() => document.getElementById("tracked-booking")?.scrollIntoView({ behavior: "smooth", block: "center" })} className="min-h-10 rounded-xl border border-lime/30 px-3 text-xs font-bold text-lime hover:bg-lime hover:text-ink">View booking</button>
+            </div>
+          </div>
+        </div>}
         {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="font-semibold text-red-200">Live availability is temporarily unavailable</p>
