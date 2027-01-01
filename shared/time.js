@@ -1,5 +1,10 @@
 export const HARGEISA_TIME_ZONE = "Africa/Mogadishu";
 
+export function normalizeBookingStartGraceMinutes(value, fallback = 5) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 const dateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: HARGEISA_TIME_ZONE,
   year: "numeric",
@@ -64,7 +69,7 @@ export function hargeisaDateTimeToEpoch(date, time) {
 export function isHargeisaStartTimePast(date, time, now = Date.now(), graceMinutes = 5) {
   const start = hargeisaDateTimeToEpoch(date, time);
   if (!Number.isFinite(start)) return true;
-  const graceMs = Math.max(0, Number(graceMinutes) || 0) * 60_000;
+  const graceMs = normalizeBookingStartGraceMinutes(graceMinutes) * 60_000;
   return start < Math.floor((now - graceMs) / 60_000) * 60_000;
 }
 

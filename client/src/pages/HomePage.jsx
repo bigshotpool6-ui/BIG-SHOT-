@@ -8,6 +8,7 @@ import {
   getHargeisaDateTime,
   getUpcomingHargeisaHourSlots,
   isHargeisaStartTimePast,
+  normalizeBookingStartGraceMinutes,
 } from "../../../shared/time.js";
 import BookingForm from "../components/BookingForm.jsx";
 import TopBar from "../components/TopBar.jsx";
@@ -38,7 +39,7 @@ export default function HomePage() {
   const [bookingActionBusy, setBookingActionBusy] = useState(false);
   const [bookingActionError, setBookingActionError] = useState("");
   const hargeisaNow = getHargeisaDateTime(clock);
-  const bookingStartGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 5);
+  const bookingStartGraceMinutes = normalizeBookingStartGraceMinutes(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES);
   const startTimeIsPast = isHargeisaStartTimePast(
     date,
     time,

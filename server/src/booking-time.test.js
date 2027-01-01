@@ -23,6 +23,11 @@ test("booking validation allows the current Hargeisa minute and rejects past sta
     booking_date: "2026-12-02",
     start_time: "10:21",
     duration_hours: 1,
+  }, now), null);
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-02",
+    start_time: "10:21",
+    duration_hours: 1,
   }, now, 0), "The booking start time must be now or in the future in Hargeisa time.");
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-01",

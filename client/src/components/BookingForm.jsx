@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Phone, Smartphone } from "lucide-react";
 import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
-import { formatHargeisaDate, getHargeisaDateTime, isHargeisaStartTimePast } from "../../../shared/time.js";
+import { formatHargeisaDate, getHargeisaDateTime, isHargeisaStartTimePast, normalizeBookingStartGraceMinutes } from "../../../shared/time.js";
 import { apiRequest } from "../lib/api.js";
 
 const paymentOptions = [
@@ -52,7 +52,7 @@ export default function BookingForm({
   });
   const [draftBookingType, setDraftBookingType] = useState(bookingType);
   const duration = draftBookingType === "Open" ? 1 : draftSlot.duration;
-  const bookingStartGraceMinutes = Number(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES || 5);
+  const bookingStartGraceMinutes = normalizeBookingStartGraceMinutes(import.meta.env.VITE_BOOKING_START_GRACE_MINUTES);
   const startTimeIsPast = isHargeisaStartTimePast(
     draftSlot.date,
     draftSlot.time,

@@ -77,7 +77,7 @@ router.patch("/bookings/:id", async (req, res, next) => {
     const windowError = validateBookingWindow(
       updatedBooking,
       Date.now(),
-      updatedBooking.booking_type === "Open" ? config.bookingStartGraceMinutes : 0,
+      config.bookingStartGraceMinutes,
     );
     if (windowError) return res.status(400).json({ error: windowError });
     const [{ data: settings, error: settingsError }, { data: conflicts, error: conflictsError }] = await Promise.all([
@@ -193,7 +193,7 @@ router.post("/bookings", async (req, res, next) => {
   const windowError = validateBookingWindow(
     booking,
     Date.now(),
-    booking.booking_type === "Open" ? config.bookingStartGraceMinutes : 0,
+    config.bookingStartGraceMinutes,
   );
   if (windowError) return res.status(400).json({ error: windowError });
   try {
@@ -230,7 +230,7 @@ router.post("/bookings", async (req, res, next) => {
     const finalWindowError = validateBookingWindow(
       booking,
       Date.now(),
-      booking.booking_type === "Open" ? config.bookingStartGraceMinutes : 0,
+      config.bookingStartGraceMinutes,
     );
     if (finalWindowError) return res.status(400).json({ error: finalWindowError });
     const { data, error } = await supabaseAdmin.from("bookings").insert({

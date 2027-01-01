@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { normalizeBookingStartGraceMinutes } from "../../shared/time.js";
 
 const required = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"];
 for (const name of required) {
@@ -14,5 +15,5 @@ export const config = {
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY || "",
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || "",
   vapidSubject: process.env.VAPID_SUBJECT || "",
-  bookingStartGraceMinutes: Number(process.env.BOOKING_START_GRACE_MINUTES || 5),
+  bookingStartGraceMinutes: normalizeBookingStartGraceMinutes(process.env.BOOKING_START_GRACE_MINUTES),
 };
