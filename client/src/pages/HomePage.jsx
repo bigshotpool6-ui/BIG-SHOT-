@@ -261,7 +261,6 @@ export default function HomePage() {
           <p className="text-sm text-muted"><span className="tabular-nums font-bold text-white">{availableCount}</span> of <span className="tabular-nums">{tables.length}</span> tables available</p>
           <p className="hidden items-center gap-2 text-xs text-muted md:flex"><span className="h-2 w-2 rounded-full bg-lime" /> Available <span className="ml-3 h-2 w-2 rounded-full bg-white/25" /> Unavailable</p>
         </div>
-        {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
         {trackedBooking && <div id="tracked-booking" role="status" className={`mb-5 rounded-2xl border p-4 text-sm ${trackedBooking.status === "Confirmed" ? "border-lime/30 bg-lime/10" : "border-white/10 bg-panel"}`}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -293,6 +292,7 @@ export default function HomePage() {
           </form>}
           {bookingActionError && <p role="alert" className="mt-3 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2 text-red-200">{bookingActionError}</p>}
         </div>}
+        {notice && <p role="status" className="mb-5 rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm text-lime">{notice}</p>}
         {error && <div role="alert" className="mb-5 flex flex-col gap-4 rounded-2xl border border-red-400/20 bg-red-400/[.06] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="font-semibold text-red-200">Live availability is temporarily unavailable</p>
