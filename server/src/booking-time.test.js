@@ -19,6 +19,15 @@ test("booking validation allows the current Hargeisa minute and rejects past sta
     start_time: "10:15",
     duration_hours: 1,
   }, now), "The booking start time must be now or in the future in Hargeisa time.");
+});
+
+test("booking validation accepts exact non-quarter-hour start times", () => {
+  const now = Date.parse("2026-12-02T07:22:45Z");
+  assert.equal(validateBookingWindow({
+    booking_date: "2026-12-02",
+    start_time: "10:31",
+    duration_hours: 1,
+  }, now), null);
   assert.equal(validateBookingWindow({
     booking_date: "2026-12-02",
     start_time: "10:15",

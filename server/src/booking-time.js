@@ -19,9 +19,6 @@ export function validateBookingWindow(
   if (start === null || (startTime.split(":").length === 3 && !startTime.endsWith(":00"))) {
     return "A valid start time is required.";
   }
-  if (start % 15 !== 0) {
-    return "Start time must be in 15-minute increments.";
-  }
   if (!Number.isInteger(duration) || duration < 1 || duration > 12) {
     return "Duration must be a whole number between 1 and 12 hours.";
   }

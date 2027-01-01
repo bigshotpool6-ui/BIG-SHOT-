@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUpRight, CircleCheck, CircleDot, Clock3, ShieldCheck } from "lucide-react";
 import { apiRequest } from "../lib/api.js";
-import { BOOKING_CONFLICT_MESSAGE, bookingOverlaps, formatCurrency, normalizeStartTimeToQuarterHour, timeToMinutes } from "../../../shared/booking.js";
+import { BOOKING_CONFLICT_MESSAGE, bookingOverlaps, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
 import {
   formatHargeisaDate,
   formatHargeisaTime,
@@ -251,7 +251,7 @@ export default function HomePage() {
           </div>
           <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-white/[.08] bg-panel/80 p-3 md:grid-cols-4 md:gap-3 md:p-5">
             <label className="field-label">Date (Hargeisa)<input type="date" value={date} min={hargeisaNow.date} onChange={(event) => setDate(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
-            <label className="field-label">Start time (UTC+3)<input type="time" step="900" value={time} onChange={(event) => setTime(normalizeStartTimeToQuarterHour(event.target.value) || event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
+            <label className="field-label">Start time (UTC+3)<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs" /></label>
             <label className="field-label">Booking<select value={bookingType} onChange={(event) => setBookingType(event.target.value)} className="field mt-1 min-w-0 px-2 py-2 text-xs"><option value="Fixed">Fixed time</option><option value="Open">Open Table</option></select></label>
             {bookingType === "Fixed"
               ? <label className="field-label">Hours<select value={duration} onChange={(event) => setDuration(Number(event.target.value))} className="field mt-1 min-w-0 px-2 py-2 text-xs">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>
@@ -299,7 +299,7 @@ export default function HomePage() {
           </div>
           {editingBooking && <form onSubmit={saveBookingEdit} className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
             <label className="field-label">Date (Hargeisa)<input type="date" required min={hargeisaNow.date} value={bookingEdit?.booking_date || ""} onChange={(event) => setBookingEdit((current) => ({ ...current, booking_date: event.target.value }))} className="field mt-1" /></label>
-            <label className="field-label">Start time (UTC+3)<input type="time" required step="900" value={bookingEdit?.start_time || ""} onChange={(event) => setBookingEdit((current) => ({ ...current, start_time: normalizeStartTimeToQuarterHour(event.target.value) || event.target.value }))} className="field mt-1" /></label>
+            <label className="field-label">Start time (UTC+3)<input type="time" required value={bookingEdit?.start_time || ""} onChange={(event) => setBookingEdit((current) => ({ ...current, start_time: event.target.value }))} className="field mt-1" /></label>
             {trackedBooking.booking_type === "Open"
               ? <p className="self-end pb-2 text-xs text-muted">Open Table · 1-hour deposit</p>
               : <label className="field-label">Duration<select value={bookingEdit?.duration_hours || 1} onChange={(event) => setBookingEdit((current) => ({ ...current, duration_hours: Number(event.target.value) }))} className="field mt-1">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>}

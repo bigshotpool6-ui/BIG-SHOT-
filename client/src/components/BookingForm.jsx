@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Phone, Smartphone } from "lucide-react";
-import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, normalizeStartTimeToQuarterHour, timeToMinutes } from "../../../shared/booking.js";
+import { bookingOverlaps, buildPaymentDialDetails, formatCurrency, timeToMinutes } from "../../../shared/booking.js";
 import { formatHargeisaDate, getHargeisaDateTime, isHargeisaStartTimePast, normalizeBookingStartGraceMinutes } from "../../../shared/time.js";
 import { apiRequest } from "../lib/api.js";
 
@@ -287,7 +287,7 @@ export default function BookingForm({
             {editingTrackedBooking && <form onSubmit={saveTrackedBookingEdit} className="mt-3 grid gap-3 border-t border-white/10 pt-3">
               <div className="grid grid-cols-2 gap-3">
                 <label className="field-label">Date (Hargeisa)<input type="date" required value={trackedEdit?.booking_date || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, booking_date: event.target.value }))} className="field mt-1" /></label>
-                <label className="field-label">Start time (UTC+3)<input type="time" required step="900" value={trackedEdit?.start_time || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, start_time: normalizeStartTimeToQuarterHour(event.target.value) || event.target.value }))} className="field mt-1" /></label>
+                <label className="field-label">Start time (UTC+3)<input type="time" required value={trackedEdit?.start_time || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, start_time: event.target.value }))} className="field mt-1" /></label>
               </div>
               <label className="field-label">Session type<select value={trackedEdit?.booking_type || "Fixed"} onChange={(event) => setTrackedEdit((current) => ({
                 ...current,
