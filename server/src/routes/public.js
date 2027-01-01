@@ -4,6 +4,7 @@ import { bookingOverlaps, BOOKING_CONFLICT_MESSAGE } from "../../../shared/booki
 import { isValidISODate, validateBookingWindow } from "../booking-time.js";
 import { config } from "../config.js";
 import { supabaseAdmin } from "../supabase.js";
+import { bookingModificationSchema } from "../booking-modification.js";
 
 const router = Router();
 const bookingSchema = z.object({
@@ -41,13 +42,6 @@ router.get("/bookings/:id", async (req, res, next) => {
     if (error) throw error;
     res.set("Cache-Control", "no-store").json({ booking: data });
   } catch (error) { next(error); }
-});
-
-const bookingModificationSchema = z.object({
-  booking_date: z.string(),
-  start_time: z.string(),
-  duration_hours: z.number().int(),
-  booking_type: z.enum(["Fixed", "Open"]),
 });
 
 router.patch("/bookings/:id", async (req, res, next) => {

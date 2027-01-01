@@ -114,7 +114,11 @@ export default function BookingForm({
       if (serverBookingId) {
         const result = await apiRequest(`/api/bookings/${serverBookingId}`, {
           method: "PATCH",
-          body: JSON.stringify(trackedEdit),
+          body: JSON.stringify({
+            ...trackedEdit,
+            start_time: trackedEdit.start_time?.slice(0, 5),
+            duration_hours: Number(trackedEdit.duration_hours),
+          }),
         });
         onTrackedBookingUpdated?.(result.booking);
       } else {
