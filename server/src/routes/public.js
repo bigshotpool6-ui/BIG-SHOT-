@@ -81,13 +81,23 @@ router.patch("/bookings/:id", async (req, res, next) => {
         .eq("booking_date", updatedBooking.booking_date)
         .in("status", ["Pending", "Confirmed"]),
     ]);
-    if (settingsError) throw settingsError;
+    if (settingsError) {
+      console.error("Failed to load pricing for booking PATCH:", {
+        bookingId: id.data,
+        code: settingsError.code,
+        message: settingsError.message,
+        details: settingsError.details,
+        hint: settingsError.hint,
+      });
+      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
+    }
     if (conflictsError) {
       console.error("Failed to load booking conflicts for PATCH:", {
         bookingId: id.data,
         code: conflictsError.code,
         message: conflictsError.message,
         details: conflictsError.details,
+        hint: conflictsError.hint,
       });
       return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
     }
@@ -104,7 +114,23 @@ router.patch("/bookings/:id", async (req, res, next) => {
       .eq("booking_type", "Open")
       .eq("session_status", "Active")
       .eq("status", "Confirmed");
-    if (activeSessions.error) throw activeSessions.error;
+    if (activeSessions.error) {
+      console.error("Failed to load active Open Table sessions for booking PATCH:", {
+        bookingId: id.data,
+        code: activeSessions.error.code,
+        message: activeSessions.error.message,
+        details: activeSessions.error.details,
+        hint: activeSessions.error.hint,
+      });
+      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
+    }
+    if (!Array.isArray(activeSessions.data)) {
+      console.error("Active Open Table session query returned invalid data:", {
+        bookingId: id.data,
+        dataType: typeof activeSessions.data,
+      });
+      return res.status(503).json({ error: "Booking availability could not be verified. Please try again." });
+    }
     const hourlyRate = existing.currency === "USD" ? settings.hourly_rate_usd : settings.hourly_rate_slsh;
     if (hourlyRate === null) return res.status(400).json({ error: "Pricing is not configured for this booking." });
     const totalAmount = Number((Number(hourlyRate) * updatedBooking.duration_hours).toFixed(2));
@@ -133,7 +159,16 @@ router.patch("/bookings/:id", async (req, res, next) => {
     if (error?.code === "22023") return res.status(409).json({ error: "The table availability or price changed. Please refresh and try again." });
     if (error) throw error;
     res.set("Cache-Control", "no-store").json({ booking: data });
-  } catch (error) { next(error); }
+  } catch (error) {
+    console.error("Booking PATCH failed:", {
+      bookingId: id.data,
+      code: error?.code,
+      message: error?.message,
+      details: error?.details,
+      hint: error?.hint,
+    });
+    next(error);
+  }
 });
 
 router.delete("/bookings/:id", async (req, res, next) => {
