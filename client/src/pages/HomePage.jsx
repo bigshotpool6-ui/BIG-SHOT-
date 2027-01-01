@@ -367,7 +367,22 @@ export default function HomePage() {
         </div>
       </section>
       <footer className="border-t border-white/10 px-5 py-6 text-center text-xs text-muted sm:px-10">© {hargeisaNow.year} BIG-SHOT Pool Hall. Rack ’em up.</footer>
-      {selected && settings && <BookingForm table={selected} bookings={bookings} settings={settings} bookingType={bookingType} slot={{ date, time, duration }} now={clock} onClose={() => setSelected(null)} onBooked={createBooking} />}
+      {selected && settings && <BookingForm
+        table={selected}
+        bookings={bookings}
+        settings={settings}
+        bookingType={bookingType}
+        slot={{ date, time, duration }}
+        now={clock}
+        onClose={() => setSelected(null)}
+        onBooked={createBooking}
+        trackedBooking={trackedBooking}
+        onModifyTrackedBooking={() => {
+          setSelected(null);
+          startBookingEdit();
+        }}
+        onCancelTrackedBooking={cancelTrackedBooking}
+      />}
     </main>
   );
 }

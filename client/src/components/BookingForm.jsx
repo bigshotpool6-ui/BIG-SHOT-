@@ -8,7 +8,19 @@ const paymentOptions = [
   { id: "eDahab" },
 ];
 
-export default function BookingForm({ table, bookings, settings, bookingType, slot, now, onClose, onBooked }) {
+export default function BookingForm({
+  table,
+  bookings,
+  settings,
+  bookingType,
+  slot,
+  now,
+  onClose,
+  onBooked,
+  trackedBooking,
+  onModifyTrackedBooking,
+  onCancelTrackedBooking,
+}) {
   const checkoutKey = "bigshot:checkout";
   const [checkout, setCheckout] = useState(() => {
     try {
@@ -50,6 +62,8 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
     (bookingType === "Open" || timeToMinutes(slot.time) + duration * 60 <= 24 * 60) &&
     !bookingOverlaps(bookings, table.id, slot.time, duration, bookingType);
   const ussdHref = dialDetails?.href || null;
+  const hasTrackedBooking = ["Pending", "Confirmed"].includes(trackedBooking?.status) &&
+    trackedBooking.table_id === table.id;
 
   useEffect(() => {
     sessionStorage.setItem(checkoutKey, JSON.stringify({
@@ -227,25 +241,39 @@ export default function BookingForm({ table, bookings, settings, bookingType, sl
           </div>
           {!isAvailable && <p className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">{unavailableMessage}</p>}
           {error && <p role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300 md:order-6">{error}</p>}
-          <div className="hidden space-y-3 md:order-7 md:block">
-            <button type="button" disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} onClick={startPayment} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-5 py-4 font-bold text-ink transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50">
-              <Phone size={18} /> Pay with {form.payment_method}
-            </button>
-            <button type="submit" disabled={busy || !isAvailable} className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-5 py-3.5 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
-              {busy ? <LoaderCircle size={18} className="animate-spin" /> : <>I’ve paid <ArrowRight size={17} /></>}
-            </button>
-          </div>
+          {hasTrackedBooking ? (
+            <div className="hidden grid-cols-2 gap-3 md:order-7 md:grid">
+              <button type="button" onClick={onModifyTrackedBooking} className="flex min-h-12 items-center justify-center rounded-xl border border-lime/30 px-4 font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>
+              <button type="button" onClick={onCancelTrackedBooking} className="flex min-h-12 items-center justify-center rounded-xl border border-red-300/30 px-4 font-bold text-red-200 transition hover:bg-red-300/10">Cancel Booking</button>
+            </div>
+          ) : (
+            <div className="hidden space-y-3 md:order-7 md:block">
+              <button type="button" disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} onClick={startPayment} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-5 py-4 font-bold text-ink transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50">
+                <Phone size={18} /> Pay with {form.payment_method}
+              </button>
+              <button type="submit" disabled={busy || !isAvailable} className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-5 py-3.5 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
+                {busy ? <LoaderCircle size={18} className="animate-spin" /> : <>I’ve paid <ArrowRight size={17} /></>}
+              </button>
+            </div>
+          )}
           <p className="hidden text-center text-[11px] leading-relaxed text-muted md:order-8 md:block">After paying in the dialer, return and tap “I’ve paid.” Your reservation stays pending until the hall confirms your payment.</p>
         </form>
       </section>
-      <div className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-2 gap-2 border-t border-white/10 bg-panel/95 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/.25)] backdrop-blur md:hidden">
-        <a href={ussdHref || "#"} onClick={followDialLink} aria-disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-lime px-2 text-center text-sm font-bold text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
-          <Phone size={17} /> Dial {form.payment_method}
-        </a>
-        <button type="submit" form="booking-form" disabled={busy || !isAvailable} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/[.03] px-2 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
-          {busy ? <LoaderCircle size={17} className="animate-spin" /> : <>I’ve paid <ArrowRight size={16} /></>}
-        </button>
-      </div>
+      {hasTrackedBooking ? (
+        <div className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-2 gap-2 border-t border-white/10 bg-panel/95 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/.25)] backdrop-blur md:hidden">
+          <button type="button" onClick={onModifyTrackedBooking} className="flex min-h-12 items-center justify-center rounded-xl border border-lime/30 px-2 text-sm font-bold text-lime">Modify Time</button>
+          <button type="button" onClick={onCancelTrackedBooking} className="flex min-h-12 items-center justify-center rounded-xl border border-red-300/30 px-2 text-sm font-bold text-red-200">Cancel Booking</button>
+        </div>
+      ) : (
+        <div className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-2 gap-2 border-t border-white/10 bg-panel/95 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/.25)] backdrop-blur md:hidden">
+          <a href={ussdHref || "#"} onClick={followDialLink} aria-disabled={busy || !isAvailable || !ussdHref || rate === null || rate === undefined} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-lime px-2 text-center text-sm font-bold text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
+            <Phone size={17} /> Dial {form.payment_method}
+          </a>
+          <button type="submit" form="booking-form" disabled={busy || !isAvailable} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/[.03] px-2 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
+            {busy ? <LoaderCircle size={17} className="animate-spin" /> : <>I’ve paid <ArrowRight size={16} /></>}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
