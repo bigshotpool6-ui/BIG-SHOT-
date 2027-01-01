@@ -45,8 +45,13 @@ export default function BookingForm({
   const [editingTrackedBooking, setEditingTrackedBooking] = useState(false);
   const [trackedEdit, setTrackedEdit] = useState(null);
   const [trackedEditError, setTrackedEditError] = useState("");
-  const duration = bookingType === "Open" ? 1 : slot.duration;
-  const startTimeIsPast = isHargeisaStartTimePast(slot.date, slot.time, now);
+  const [draftSlot, setDraftSlot] = useState({
+    date: slot.date,
+    time: slot.time,
+    duration: slot.duration,
+  });
+  const duration = bookingType === "Open" ? 1 : draftSlot.duration;
+  const startTimeIsPast = isHargeisaStartTimePast(draftSlot.date, draftSlot.time, now);
   const unavailableMessage = startTimeIsPast
     ? "This start time has already passed in Hargeisa time."
     : "This table is already booked for the selected time slot.";
@@ -63,17 +68,21 @@ export default function BookingForm({
   const isAvailable = !table.walk_in_occupied &&
     table.status === "Available" &&
     !startTimeIsPast &&
-    (bookingType === "Open" || timeToMinutes(slot.time) + duration * 60 <= 24 * 60) &&
-    !bookingOverlaps(bookings, table.id, slot.time, duration, bookingType);
+    (bookingType === "Open" || timeToMinutes(draftSlot.time) + duration * 60 <= 24 * 60) &&
+    !bookingOverlaps(bookings, table.id, draftSlot.time, duration, bookingType);
   const ussdHref = dialDetails?.href || null;
-  const hasTrackedBooking = ["Pending", "Confirmed"].includes(trackedBooking?.status) &&
-    (trackedBooking.table_id === table.id || checkout?.booking_id === trackedBooking.id);
+  const serverBookingId = trackedBooking?.id || checkout?.booking_id || null;
+  const hasTrackedBooking = Boolean(serverBookingId);
 
   function beginTrackedBookingEdit() {
-    setTrackedEdit({
-      booking_date: trackedBooking.booking_date,
-      start_time: trackedBooking.start_time,
-      duration_hours: trackedBooking.duration_hours,
+    setTrackedEdit(hasTrackedBooking ? {
+      booking_date: trackedBooking?.booking_date || draftSlot.date,
+      start_time: trackedBooking?.start_time || draftSlot.time,
+      duration_hours: trackedBooking?.duration_hours || draftSlot.duration,
+    } : {
+      booking_date: draftSlot.date,
+      start_time: draftSlot.time,
+      duration_hours: draftSlot.duration,
     });
     setTrackedEditError("");
     setEditingTrackedBooking(true);
@@ -84,17 +93,33 @@ export default function BookingForm({
     setBusy(true);
     setTrackedEditError("");
     try {
-      const result = await apiRequest(`/api/bookings/${trackedBooking.id}`, {
-        method: "PATCH",
-        body: JSON.stringify(trackedEdit),
-      });
+      if (serverBookingId) {
+        const result = await apiRequest(`/api/bookings/${serverBookingId}`, {
+          method: "PATCH",
+          body: JSON.stringify(trackedEdit),
+        });
+        onTrackedBookingUpdated?.(result.booking);
+      } else {
+        setDraftSlot({
+          date: trackedEdit.booking_date,
+          time: trackedEdit.start_time,
+          duration: trackedEdit.duration_hours,
+        });
+      }
       setEditingTrackedBooking(false);
-      onTrackedBookingUpdated?.(result.booking);
     } catch (reason) {
       setTrackedEditError(reason.message || "The booking could not be updated.");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function cancelBooking() {
+    if (serverBookingId) {
+      await onCancelTrackedBooking?.();
+    }
+    sessionStorage.removeItem(checkoutKey);
+    onClose();
   }
 
   useEffect(() => {
@@ -159,7 +184,7 @@ export default function BookingForm({
       setError(unavailableMessage);
       return;
     }
-    if (isHargeisaStartTimePast(slot.date, slot.time)) {
+    if (isHargeisaStartTimePast(draftSlot.date, draftSlot.time)) {
       setError("This start time has already passed in Hargeisa time.");
       return;
     }
@@ -176,8 +201,8 @@ export default function BookingForm({
       const booking = await onBooked({
         table_id: table.id,
         ...form,
-        booking_date: slot.date,
-        start_time: slot.time,
+        booking_date: draftSlot.date,
+        start_time: draftSlot.time,
         duration_hours: duration,
         total_amount: total,
         booking_type: bookingType,
@@ -218,8 +243,8 @@ export default function BookingForm({
               <div>
                 <p className="font-semibold text-white">{table.name}</p>
                 <p className="mt-1 text-xs leading-5 text-muted md:text-sm">
-                  {formatHargeisaDate(slot.date, { weekday: "short", month: "short", day: "numeric" })}
-                  <span className="mx-2 text-white/20">·</span><span className="tabular-nums">{slot.time}</span>
+                  {formatHargeisaDate(draftSlot.date, { weekday: "short", month: "short", day: "numeric" })}
+                  <span className="mx-2 text-white/20">·</span><span className="tabular-nums">{draftSlot.time}</span>
                   <span className="mx-2 text-white/20">·</span>
                   {bookingType === "Open" ? "Open Table · no fixed end" : `${duration} ${duration === 1 ? "hour" : "hours"}`}
                 </p>
@@ -230,13 +255,13 @@ export default function BookingForm({
               </div>
             </div>
             {bookingType === "Open" && <p className="mt-2 text-[11px] leading-4 text-muted md:mt-3 md:text-xs md:leading-5">The hall will record your final total when play ends.</p>}
-            {hasTrackedBooking && !editingTrackedBooking && <button type="button" onClick={beginTrackedBookingEdit} className="mt-3 min-h-10 w-full rounded-xl border border-lime/30 px-4 text-sm font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>}
-            {hasTrackedBooking && editingTrackedBooking && <form onSubmit={saveTrackedBookingEdit} className="mt-3 grid gap-3 border-t border-white/10 pt-3">
+            {!editingTrackedBooking && <button type="button" onClick={beginTrackedBookingEdit} className="mt-3 min-h-10 w-full rounded-xl border border-lime/30 px-4 text-sm font-bold text-lime transition hover:bg-lime hover:text-ink">Modify Time</button>}
+            {editingTrackedBooking && <form onSubmit={saveTrackedBookingEdit} className="mt-3 grid gap-3 border-t border-white/10 pt-3">
               <div className="grid grid-cols-2 gap-3">
                 <label className="field-label">Date (Hargeisa)<input type="date" required value={trackedEdit?.booking_date || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, booking_date: event.target.value }))} className="field mt-1" /></label>
                 <label className="field-label">Start time (UTC+3)<input type="time" required value={trackedEdit?.start_time || ""} onChange={(event) => setTrackedEdit((current) => ({ ...current, start_time: event.target.value }))} className="field mt-1" /></label>
               </div>
-              {trackedBooking.booking_type !== "Open" && <label className="field-label">Duration<select value={trackedEdit?.duration_hours || 1} onChange={(event) => setTrackedEdit((current) => ({ ...current, duration_hours: Number(event.target.value) }))} className="field mt-1">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>}
+              {bookingType !== "Open" && <label className="field-label">Duration<select value={trackedEdit?.duration_hours || 1} onChange={(event) => setTrackedEdit((current) => ({ ...current, duration_hours: Number(event.target.value) }))} className="field mt-1">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((hours) => <option key={hours} value={hours}>{hours}h</option>)}</select></label>}
               {trackedEditError && <p role="alert" className="text-sm text-red-300">{trackedEditError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 <button type="submit" disabled={busy} className="min-h-10 rounded-xl bg-lime px-3 text-sm font-bold text-ink disabled:opacity-50">{busy ? "Saving…" : "Save Changes"}</button>
@@ -293,7 +318,7 @@ export default function BookingForm({
             <button type="submit" disabled={busy || !isAvailable} className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-5 py-3.5 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
               {busy ? <LoaderCircle size={18} className="animate-spin" /> : <>I’ve paid <ArrowRight size={17} /></>}
             </button>
-            {hasTrackedBooking && <button type="button" onClick={onCancelTrackedBooking} className="flex min-h-12 w-full items-center justify-center rounded-xl border border-red-300/30 px-4 font-bold text-red-200 transition hover:bg-red-300/10">Cancel Booking</button>}
+            <button type="button" onClick={cancelBooking} className="flex min-h-12 w-full items-center justify-center rounded-xl border border-red-300/30 px-4 font-bold text-red-200 transition hover:bg-red-300/10">Cancel Booking</button>
           </div>
           <p className="hidden text-center text-[11px] leading-relaxed text-muted md:order-8 md:block">After paying in the dialer, return and tap “I’ve paid.” Your reservation stays pending until the hall confirms your payment.</p>
         </form>
@@ -305,7 +330,7 @@ export default function BookingForm({
         <button type="submit" form="booking-form" disabled={busy || !isAvailable} className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/[.03] px-2 text-sm font-bold text-white transition hover:border-lime/40 hover:bg-white/[.04] disabled:cursor-not-allowed disabled:opacity-50">
           {busy ? <LoaderCircle size={17} className="animate-spin" /> : <>I’ve paid <ArrowRight size={16} /></>}
         </button>
-        {hasTrackedBooking && <button type="button" onClick={onCancelTrackedBooking} className="col-span-2 flex min-h-12 items-center justify-center rounded-xl border border-red-300/30 px-2 text-sm font-bold text-red-200">Cancel Booking</button>}
+        <button type="button" onClick={cancelBooking} className="col-span-2 flex min-h-12 items-center justify-center rounded-xl border border-red-300/30 px-2 text-sm font-bold text-red-200">Cancel Booking</button>
       </div>
     </div>
   );

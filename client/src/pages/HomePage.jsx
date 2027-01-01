@@ -142,6 +142,7 @@ export default function HomePage() {
     try {
       await apiRequest(`/api/bookings/${trackedBooking.id}`, { method: "DELETE" });
       sessionStorage.removeItem("bigshot:booking");
+      sessionStorage.removeItem("bigshot:checkout");
       setTrackedBooking(null);
       setEditingBooking(false);
       setNotice("Booking cancelled. The table is available again.");
