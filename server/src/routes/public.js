@@ -46,6 +46,7 @@ const bookingModificationSchema = z.object({
   booking_date: z.string(),
   start_time: z.string(),
   duration_hours: z.number().int(),
+  booking_type: z.enum(["Fixed", "Open"]),
 });
 
 router.patch("/bookings/:id", async (req, res, next) => {
@@ -57,7 +58,7 @@ router.patch("/bookings/:id", async (req, res, next) => {
   try {
     const { data: existing, error: existingError } = await supabaseAdmin
       .from("bookings")
-      .select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, status, session_status")
+      .select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, status, session_status, session_started_at, session_ended_at, final_total")
       .eq("id", id.data).single();
     if (existingError?.code === "PGRST116") return res.status(404).json({ error: "Booking not found." });
     if (existingError) throw existingError;
@@ -70,7 +71,7 @@ router.patch("/bookings/:id", async (req, res, next) => {
     const updatedBooking = {
       ...existing,
       ...changes,
-      duration_hours: existing.booking_type === "Open" ? 1 : changes.duration_hours,
+      duration_hours: changes.booking_type === "Open" ? 1 : changes.duration_hours,
     };
     const windowError = validateBookingWindow(updatedBooking);
     if (windowError) return res.status(400).json({ error: windowError });
@@ -106,8 +107,13 @@ router.patch("/bookings/:id", async (req, res, next) => {
       booking_date: updatedBooking.booking_date,
       start_time: updatedBooking.start_time,
       duration_hours: updatedBooking.duration_hours,
+      booking_type: updatedBooking.booking_type,
       total_amount: totalAmount,
-      deposit_amount: existing.booking_type === "Open" ? totalAmount : null,
+      deposit_amount: updatedBooking.booking_type === "Open" ? totalAmount : null,
+      session_started_at: updatedBooking.booking_type === "Fixed" ? null : existing.session_started_at,
+      session_ended_at: updatedBooking.booking_type === "Fixed" ? null : existing.session_ended_at,
+      session_status: updatedBooking.booking_type === "Fixed" ? null : existing.session_status,
+      final_total: updatedBooking.booking_type === "Fixed" ? null : existing.final_total,
     }).eq("id", id.data).select("id, table_id, booking_date, start_time, duration_hours, booking_type, currency, total_amount, deposit_amount, payment_method, status, session_status").single();
     if (error?.code === "23P01") return res.status(409).json({ error: BOOKING_CONFLICT_MESSAGE });
     if (error?.code === "22023") return res.status(409).json({ error: "The table availability or price changed. Please refresh and try again." });

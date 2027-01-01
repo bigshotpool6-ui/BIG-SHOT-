@@ -479,15 +479,12 @@ router.get("/revenue", async (req, res, next) => {
       const [bookingResult, poolResult, completedResult] = await Promise.all([
         supabaseAdmin.from("bookings")
           .select("id, currency, payment_method, total_amount, deposit_amount, final_total, booking_type, status, created_at, session_ended_at")
-          .eq("payment_method", "Cash")
           .in("status", ["Confirmed", "Completed"]),
         supabaseAdmin.from("pool_sessions")
             .select("id, currency, payment_method, total_amount, deposit_amount, started_at, ended_at, status")
-          .eq("payment_method", "Cash")
           .in("status", ["Active", "Ended"]),
         supabaseAdmin.from("completed_bookings")
           .select("id, currency, payment_method, total_amount, completed_at")
-          .eq("payment_method", "Cash"),
       ]);
       if (bookingResult.error && bookingResult.error.code !== "PGRST205") throw bookingResult.error;
       if (poolResult.error) throw poolResult.error;

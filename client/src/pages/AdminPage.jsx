@@ -100,7 +100,7 @@ function AdminPageContent() {
   const [activeSessions, setActiveSessions] = useState([]);
   const [revenueSummary, setRevenueSummary] = useState(null);
   const [lifetimeRevenue, setLifetimeRevenue] = useState(null);
-  const [revenueScope, setRevenueScope] = useState("today");
+  const [lifetimeOpen, setLifetimeOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [dataLoadFailed, setDataLoadFailed] = useState(false);
@@ -239,7 +239,7 @@ function AdminPageContent() {
   }, [session]);
 
   useEffect(() => {
-    if (!session?.access_token || revenueScope !== "lifetime") return undefined;
+    if (!session?.access_token || !lifetimeOpen) return undefined;
     let active = true;
     const refreshLifetime = async () => {
       try {
@@ -255,7 +255,7 @@ function AdminPageContent() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [session, revenueScope]);
+  }, [session, lifetimeOpen]);
 
   useEffect(() => {
     if (!session?.access_token) return undefined;
@@ -682,32 +682,17 @@ function AdminPageContent() {
         </section>
         <section className="mb-10 rounded-2xl border border-white/[.08] bg-panel p-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div><p className="eyebrow mb-2">REVENUE</p><h2 className="font-display text-2xl font-bold text-white">{revenueScope === "today" ? "Collected today" : "Lifetime Cash (Daily)"}</h2></div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setRevenueScope("today")} className={`min-h-9 rounded-lg px-3 text-xs font-bold ${revenueScope === "today" ? "bg-lime text-ink" : "border border-white/10 text-muted hover:text-white"}`}>Today's shift</button>
-              <button type="button" onClick={() => setRevenueScope("lifetime")} className={`min-h-9 rounded-lg px-3 text-xs font-bold ${revenueScope === "lifetime" ? "bg-lime text-ink" : "border border-white/10 text-muted hover:text-white"}`}>Lifetime cash</button>
-            </div>
+            <div><p className="eyebrow mb-2">REVENUE</p><h2 className="font-display text-2xl font-bold text-white">Collected today</h2></div>
           </div>
-          {revenueScope === "today" && <p className="mt-2 text-xs text-muted">{dateToday()} · Hargeisa</p>}
-          {revenueScope === "today" && (revenueSummary ? <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <p className="mt-2 text-xs text-muted">{dateToday()} · Hargeisa</p>
+          {revenueSummary ? <div className="mt-4 grid gap-4 md:grid-cols-2">
             {["USD", "SLSH"].map((currency) => <div key={currency} className="rounded-xl border border-white/[.08] bg-ink/40 p-4">
               <p className="text-sm font-bold text-white">{currency}</p>
               <div className="mt-3 grid grid-cols-3 gap-2 text-xs text-muted">
                 {["Zaad", "eDahab", "Cash"].map((method) => <div key={method}><p>{method}</p><p className="tabular-nums mt-1 font-bold text-white">{formatCurrency(revenueSummary[currency][method], currency)}</p></div>)}
               </div>
             </div>)}
-          </div> : <p className="mt-4 text-sm text-muted">Revenue summary could not be loaded.</p>)}
-          {revenueScope === "lifetime" && lifetimeRevenue && <>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-lime/10 p-4"><p className="text-xs font-bold text-muted">LIFETIME CASH USD</p><p className="tabular-nums mt-1 font-display text-2xl font-bold text-lime">{formatCurrency(lifetimeRevenue.lifetime.usd, "USD")}</p></div>
-              <div className="rounded-xl bg-lime/10 p-4"><p className="text-xs font-bold text-muted">LIFETIME CASH SLSH</p><p className="tabular-nums mt-1 font-display text-2xl font-bold text-lime">{formatCurrency(lifetimeRevenue.lifetime.slsh, "SLSH")}</p></div>
-            </div>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-sm"><thead className="border-b border-white/10 text-xs uppercase tracking-wider text-muted"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">Cash USD</th><th className="px-3 py-3">Cash SLSH</th><th className="px-3 py-3">Sessions</th></tr></thead>
-                <tbody className="divide-y divide-white/[.06]">{lifetimeRevenue.daily.map((row) => <tr key={row.date}><td className="px-3 py-3 text-white">{row.date}</td><td className="tabular-nums px-3 py-3 text-white">{formatCurrency(row.usd, "USD")}</td><td className="tabular-nums px-3 py-3 text-white">{formatCurrency(row.slsh, "SLSH")}</td><td className="tabular-nums px-3 py-3 text-muted">{row.count}</td></tr>)}</tbody>
-              </table>
-            </div>
-          </>}
+          </div> : <p className="mt-4 text-sm text-muted">Revenue summary could not be loaded.</p>}
         </section>
         <section className="mb-10">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
@@ -859,6 +844,25 @@ function AdminPageContent() {
             </table></div>
             </> : <div className="px-5 py-14 text-center"><p className="font-semibold text-white">No bookings found</p><p className="mt-1 text-sm text-muted">Try another date or status filter.</p></div>}
           </div>
+        </section>
+        <section className="mb-10">
+          <button type="button" onClick={() => setLifetimeOpen((open) => !open)} aria-expanded={lifetimeOpen} className="flex min-h-12 w-full items-center justify-between rounded-2xl border border-lime/30 bg-lime/10 px-5 font-bold text-lime transition hover:bg-lime hover:text-ink">
+            <span>Lifetime sales</span>
+            <ChevronDown size={18} className={`transition-transform ${lifetimeOpen ? "rotate-180" : ""}`} />
+          </button>
+          {lifetimeOpen && <div className="mt-3 rounded-2xl border border-white/[.08] bg-panel p-5">
+            {lifetimeRevenue ? <>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-lime/10 p-4"><p className="text-xs font-bold text-muted">LIFETIME SALES USD</p><p className="tabular-nums mt-1 font-display text-2xl font-bold text-lime">{formatCurrency(lifetimeRevenue.lifetime.usd, "USD")}</p></div>
+                <div className="rounded-xl bg-lime/10 p-4"><p className="text-xs font-bold text-muted">LIFETIME SALES SLSH</p><p className="tabular-nums mt-1 font-display text-2xl font-bold text-lime">{formatCurrency(lifetimeRevenue.lifetime.slsh, "SLSH")}</p></div>
+              </div>
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-sm"><thead className="border-b border-white/10 text-xs uppercase tracking-wider text-muted"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">USD</th><th className="px-3 py-3">SLSH</th><th className="px-3 py-3">Sessions</th></tr></thead>
+                  <tbody className="divide-y divide-white/[.06]">{lifetimeRevenue.daily.map((row) => <tr key={row.date}><td className="px-3 py-3 text-white">{row.date}</td><td className="tabular-nums px-3 py-3 text-white">{formatCurrency(row.usd, "USD")}</td><td className="tabular-nums px-3 py-3 text-white">{formatCurrency(row.slsh, "SLSH")}</td><td className="tabular-nums px-3 py-3 text-muted">{row.count}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </> : <p className="text-sm text-muted">Lifetime sales could not be loaded.</p>}
+          </div>}
         </section>
       </section>
       {settlingBooking && <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/85 p-0 backdrop-blur-sm md:items-center md:p-5" onMouseDown={(event) => event.target === event.currentTarget && busy !== settlingBooking.id && setSettlingBooking(null)}>
